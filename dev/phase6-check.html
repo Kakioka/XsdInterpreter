@@ -237,7 +237,7 @@
         const el = (fields) => ({ children: [], validationRules: [], enumerationValues: [], isRequired: false, ...fields });
         // Real SchemaElements always carry the static elementPath parser.js
         // stamps at parse time, and radio selections are stored AS that path
-        // (CLAUDE.md "Radio selections store static paths"). A fixture without
+        // (CLAUDE.md "Form identity, ordering, radio selections"). A fixture without
         // it isn't a SchemaElement — fillRadioGroup compares against it.
         const withPaths = (node, parentPath = '') => {
           node.elementPath = parentPath ? `${parentPath}.${node.elementName}` : node.elementName;
