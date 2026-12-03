@@ -18,6 +18,7 @@
 import * as controlFactory from './controlFactory.js';
 import * as coloring from './coloring.js';
 import { validateField } from './validation.js';
+import { hasPathPrefix, lastPathSegment } from '../core/parser.js';
 import { FieldValueChangeAction, RadioBranchSwapAction, RepeatingInstanceAddAction, RepeatingInstanceRemoveAction } from '../core/undoService.js';
 
 // ---------------------------------------------------------------------------
@@ -227,7 +228,7 @@ function rewritePathPrefix(rootEl, oldPrefix, newPrefix) {
   const rewriteAttr = (attrSelector, datasetKey) => {
     rootEl.querySelectorAll(`[${attrSelector}]`).forEach((el) => {
       const p = el.dataset[datasetKey];
-      if (p === oldPrefix || p.startsWith(`${oldPrefix}.`) || p.startsWith(`${oldPrefix}[`)) {
+      if (hasPathPrefix(p, oldPrefix)) {
         el.dataset[datasetKey] = newPrefix + p.slice(oldPrefix.length);
       }
     });
@@ -264,11 +265,6 @@ export function inflateRepeatingSections(formEl, formEngine) {
     });
     passes++;
   }
-}
-
-function lastPathSegment(path) {
-  const idx = path.lastIndexOf('.');
-  return idx === -1 ? path : path.slice(idx + 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -341,6 +337,21 @@ function buildRadioGroup(element, formEngine, depth, undoService) {
     wrapper.dataset.selectedBranch = optionPath;
   }
 
+  // An X-enum option's one field IS the selection (see the option-building
+  // comment above), so its value follows it: true on the selected branch,
+  // cleared on every other. Otherwise a cleared, swapped or undone selection
+  // leaves `true` behind, and the writer's no-selection fallback saves it.
+  // b.checkboxPath is the STATIC schema path; values live at the runtime,
+  // possibly-indexed path, so the choicePath prefix is swapped for the live one.
+  function syncXEnumValues(selectedPath) {
+    for (const b of branches) {
+      if (!b.isXEnumCheckboxOption) continue;
+      const runtimePath = wrapper.dataset.choicePath + b.checkboxPath.slice(element.elementPath.length);
+      const isSelected = b.option.elementPath.toLowerCase() === selectedPath?.toLowerCase();
+      formEngine.setValueSilently(runtimePath, isSelected ? true : undefined);
+    }
+  }
+
   function recordSwap(oldBranch, newBranch) {
     if (!undoService?.isReplaying && oldBranch !== newBranch) {
       const oldDirty = formEngine.isDirty;
@@ -367,18 +378,7 @@ function buildRadioGroup(element, formEngine, depth, undoService) {
       const oldBranch = wrapper.dataset.selectedBranch ?? null;
       showBranch(b.option.elementPath);
       formEngine.setRadioSelection(wrapper.dataset.choicePath, b.option.elementPath);
-      // See the option-building comment above: this branch's one field IS what
-      // choosing it means, with no separately-rendered control of its own to
-      // set it instead. b.checkboxPath is the STATIC schema-tree path (shared
-      // across every repeating instance's rendering of this same RadioGroup
-      // node), but field VALUES live at the runtime, index-bearing path — so
-      // it's rewritten here the same way rewritePathPrefix rewrites DOM
-      // dataset paths: swap the static choicePath prefix for the live,
-      // possibly-indexed wrapper.dataset.choicePath.
-      if (b.isXEnumCheckboxOption) {
-        const runtimeCheckboxPath = wrapper.dataset.choicePath + b.checkboxPath.slice(element.elementPath.length);
-        formEngine.setValue(runtimeCheckboxPath, true);
-      }
+      syncXEnumValues(b.option.elementPath);
       recordSwap(oldBranch, b.option.elementPath);
     });
   }
@@ -396,6 +396,7 @@ function buildRadioGroup(element, formEngine, depth, undoService) {
       }
       delete wrapper.dataset.selectedBranch;
       formEngine.setRadioSelection(wrapper.dataset.choicePath, null);
+      syncXEnumValues(null);
       recordSwap(oldBranch, null);
     });
     wrapper.appendChild(clearBtn);
@@ -404,16 +405,19 @@ function buildRadioGroup(element, formEngine, depth, undoService) {
   // Stashed for selectRadioGroupBranches' fixed-point restore pass — lets it
   // reflect a stored selection into the UI without re-triggering a formEngine write.
   wrapper._showBranch = showBranch;
+  wrapper._syncXEnumValues = syncXEnumValues;
 
   return wrapper;
 }
 
 /**
  * §20 "Radio Selection (Fixed-Point Loop)". Called after formEngine.restoreActiveForm()
- * so radioSelections are already the authoritative source — this only reflects
- * them into the UI (shows/hides branch-content divs), it never writes back to
- * formEngine. Fixed-point because a just-revealed branch can itself contain a
- * nested radio group that also needs its stored selection applied.
+ * so radioSelections are already the authoritative source — this reflects
+ * them into the UI (shows/hides branch-content divs). Its one write is the
+ * X-enum value derived from each selection (syncXEnumValues), which is how an
+ * undo/redo — replayed through this re-render — gets that value right too.
+ * Fixed-point because a just-revealed branch can itself contain a nested radio
+ * group that also needs its stored selection applied.
  */
 export function selectRadioGroupBranches(rootEl, formState) {
   let changed = true;
@@ -422,6 +426,7 @@ export function selectRadioGroupBranches(rootEl, formState) {
     changed = selectRadioGroupBranchesPass(rootEl, formState);
     passes++;
   }
+  rootEl.querySelectorAll('.radio-group').forEach((rgEl) => rgEl._syncXEnumValues?.(rgEl.dataset.selectedBranch ?? null));
 }
 
 function selectRadioGroupBranchesPass(rootEl, formState) {

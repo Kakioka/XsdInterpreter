@@ -234,3 +234,20 @@ test('targetNamespace is applied to the written document when the schema declare
   // queries match on local name, so they are namespace-agnostic by design.
   assert.equal(doc.querySelector('PacketId').textContent, 'AB1234');
 });
+
+test('a prefixed document reads exactly like the unprefixed one', () => {
+  // Same document, every element written as `p:Name`. Lookups match on local
+  // name, so the unmatched-field check and repeating-entry grouping must too.
+  const prefixed = xmlText
+    .replace(/<([A-Za-z_][\w.-]*)([\s/>])/g, '<p:$1$2')
+    .replace(/<\/([A-Za-z_][\w.-]*)>/g, '</p:$1>')
+    .replace(/<p:(\w+)/, '<p:$1 xmlns:p="urn:test:prefixed"');
+  const read2 = readPacket(prefixed, manifest, parser);
+  assert.deepEqual([...read2.keys()], [...read1.keys()]);
+  for (const [key, state] of read1) {
+    const other = read2.get(key);
+    assert.ok(dictEqual(state.fieldValues, other.fieldValues), `${key} fieldValues`);
+    assert.ok(dictEqual(state.repeatingInstanceCounts, other.repeatingInstanceCounts), `${key} counts`);
+    assert.equal(other.unmatchedFields.length, state.unmatchedFields.length, `${key} unmatched`);
+  }
+});

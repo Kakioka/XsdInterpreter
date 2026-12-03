@@ -59,15 +59,12 @@
 //     *engagement* — see `hasEnteredValue`. WPF treats `false` as no value at
 //     all and then needs per-call-site checkbox exceptions to compensate.
 
-import { joinPath, isTransparent, isAttribute, isLeaf } from './parser.js';
+import { joinPath, hasPathPrefix, isTransparent, isAttribute, isLeaf } from './parser.js';
 import { totalDigitCount, fractionDigitCount } from './facets.js';
 
+/** The one "no value" test (false is a value: an unticked boolean checkbox). */
 export function isEmpty(value) {
   return value === undefined || value === null || value === '';
-}
-
-export function hasValue(value) {
-  return !isEmpty(value);
 }
 
 /**
@@ -560,8 +557,7 @@ function hasAnyDescendantValue(ctx, element, path) {
 function hasEnteredDataUnder(ctx, pathPrefix) {
   const prefix = pathPrefix.toLowerCase();
   for (const [key, value] of Object.entries(ctx.state.fieldValues)) {
-    if (key !== prefix && !key.startsWith(`${prefix}.`) && !key.startsWith(`${prefix}[`)) continue;
-    if (hasEnteredValue(value)) return true;
+    if (hasPathPrefix(key, prefix) && hasEnteredValue(value)) return true;
   }
   return false;
 }

@@ -17,7 +17,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { computeColor, isFieldValid, validateFieldValue, isEmpty, hasValue, computeAllColors, analyzeForm } from '../js/core/coloringService.js';
+import { computeColor, isFieldValid, validateFieldValue, isEmpty, computeAllColors, analyzeForm } from '../js/core/coloringService.js';
 import { loadSamplePipeline, emptyFormState } from './helpers/env.mjs';
 
 const { parser } = await loadSamplePipeline();
@@ -83,10 +83,9 @@ const paths = (errors) => errors.map((e) => `${e.kind}:${e.path}`);
 // Field-level predicates
 // ---------------------------------------------------------------------------
 
-test('isEmpty / hasValue treat undefined, null and "" as empty and nothing else', () => {
+test('isEmpty treats undefined, null and "" as empty and nothing else', () => {
   for (const v of [undefined, null, '']) {
     assert.equal(isEmpty(v), true);
-    assert.equal(hasValue(v), false);
   }
   for (const v of [0, false, 'x', ' ']) {
     assert.equal(isEmpty(v), false, `${JSON.stringify(v)} is a value, not emptiness`);

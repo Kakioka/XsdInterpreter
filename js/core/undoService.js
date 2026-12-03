@@ -29,11 +29,15 @@
 // insertInstanceKey, reading appState.manifest, so appState.instanceKeys stays
 // in manifest order across undo/redo (parity 3.2).
 
-import { insertInstanceKey } from './parser.js';
+import { insertInstanceKey, lastPathSegment } from './parser.js';
 
-function lastPathSegment(path) {
-  const idx = path.lastIndexOf('.');
-  return idx === -1 ? path : path.slice(idx + 1);
+/** Replaces the whole form's state with a copy of `snapshot` (FillTestData
+ *  undo/redo, ClearAll undo). Counts included — see app.js clearActiveForm. */
+function replaceFormState(formEngine, instanceKey, snapshot) {
+  const state = formEngine.getFormState(instanceKey);
+  state.fieldValues = { ...(snapshot.fieldValues || {}) };
+  state.radioSelections = { ...(snapshot.radioSelections || {}) };
+  state.repeatingInstanceCounts = { ...(snapshot.repeatingInstanceCounts || {}) };
 }
 
 /** Shared by ContainerFillAction/ContainerClearAction's undo+redo (§22
@@ -147,18 +151,6 @@ export class UndoService extends EventTarget {
     this._redoStack = [];
     this._droppedSinceClear = 0;
     this._notifyChanged();
-  }
-
-  /** Returns a disposable that force-sets isReplaying for the duration of a
-   *  block of code, restoring whatever it was before (nestable). Not
-   *  currently called anywhere in this codebase — undo/redo already run
-   *  entirely inside their own try/finally above — but kept per §14 for any
-   *  future caller (e.g. a bulk programmatic import) that needs to suppress
-   *  recording without going through undo()/redo() itself. */
-  suppressRecording() {
-    const previous = this._isReplaying;
-    this._isReplaying = true;
-    return { dispose: () => { this._isReplaying = previous; } };
   }
 
   _notifyChanged() {
@@ -275,15 +267,10 @@ export class RepeatingInstanceRemoveAction {
   }
 }
 
-// --- The following four action types are for Phase 6 features
-// (testDataFiller.js / contextMenu.js). FillTestDataAction (toolbar Fill All/
-// Required) and ContainerFillAction/ContainerClearAction (context menu's
-// scoped fill/clear) are wired in app.js's fillActiveForm/
-// clearActiveFormSection. ClearAllAction is wired in app.js's
-// clearActiveForm(), triggered by the toolbar's "Clear All" button
-// (#clear-all-btn). FormRemoveAction below still has no UI trigger (no
-// "remove form instance" button exists yet) — implemented per spec ahead of
-// the UI that will eventually call it.
+// --- Fill / clear actions. FillTestDataAction (toolbar Fill All/Required)
+// and ContainerFillAction/ContainerClearAction (context menu's scoped
+// fill/clear) are recorded by app.js's fillActiveForm/clearActiveFormSection;
+// ClearAllAction by app.js's clearActiveForm (#clear-all-btn).
 // ---------------------------------------------------------------------------
 
 export class FillTestDataAction {
@@ -295,10 +282,7 @@ export class FillTestDataAction {
   redo(ctx) { this._apply(ctx, this.after, this.newDirty); }
   _apply(ctx, snapshot, dirty) {
     ctx.switchToForm(this.instanceKey, (formEngine) => {
-      const state = formEngine.getFormState(this.instanceKey);
-      state.fieldValues = { ...(snapshot.fieldValues || {}) };
-      state.radioSelections = { ...(snapshot.radioSelections || {}) };
-      state.repeatingInstanceCounts = { ...(snapshot.repeatingInstanceCounts || {}) };
+      replaceFormState(formEngine, this.instanceKey, snapshot);
       formEngine.setDirty(dirty);
     });
   }
@@ -311,10 +295,7 @@ export class ClearAllAction {
   }
   undo(ctx) {
     ctx.switchToForm(this.instanceKey, (formEngine) => {
-      const state = formEngine.getFormState(this.instanceKey);
-      state.fieldValues = { ...(this.before.fieldValues || {}) };
-      state.radioSelections = { ...(this.before.radioSelections || {}) };
-      state.repeatingInstanceCounts = { ...(this.before.repeatingInstanceCounts || {}) };
+      replaceFormState(formEngine, this.instanceKey, this.before);
       formEngine.setDirty(this.oldDirty);
     });
   }
@@ -366,10 +347,8 @@ export class ContainerClearAction {
   }
 }
 
-// --- Whole-form-instance actions (nav tree add/remove). FormAddAction is
-// wired to the existing "+ Add" button (app.js's addFormInstance).
-// FormRemoveAction has no UI trigger yet (there is no "remove form instance"
-// button in the sidebar) — implemented per spec for when one is added. -------
+// --- Whole-form-instance actions: recorded by app.js's addFormInstance
+// ("+ Add") and removeFormInstance (the nav tree's "×"). -------------------
 
 /**
  * `insertPosition` (and FormRemoveAction's `originalPosition`) is the

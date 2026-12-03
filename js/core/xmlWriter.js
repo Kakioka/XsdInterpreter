@@ -13,15 +13,13 @@ import {
   isRepeatingContentContainer,
   isChoiceOnlyContainer,
   joinPath,
+  hasPathPrefix,
   findSectionAncestry,
   sortInstanceKeys,
 } from './parser.js';
 import { keyOf } from './formEngine.js';
+import { isEmpty } from './coloringService.js';
 import { findInstanceIdAttribute, canHoldInstanceId } from './instanceIdentity.js';
-
-export function isEmpty(value) {
-  return value === undefined || value === null || value === '';
-}
 
 export function formatValue(value, schemaElement) {
   if (schemaElement.kind === 'Checkbox') {
@@ -36,7 +34,7 @@ export function formatValue(value, schemaElement) {
 
 function hasDataUnder(pathPrefix, fieldValues) {
   const p = pathPrefix.toLowerCase();
-  return Object.entries(fieldValues).some(([k, v]) => (k === p || k.startsWith(`${p}.`) || k.startsWith(`${p}[`)) && !isEmpty(v));
+  return Object.entries(fieldValues).some(([k, v]) => hasPathPrefix(k, p) && !isEmpty(v));
 }
 
 function pathsMatch(a, b) {

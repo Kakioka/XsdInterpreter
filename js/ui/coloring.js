@@ -28,15 +28,6 @@ export function setActiveContext(schemaElement, formEngine, instanceKey) {
   _instanceKey = instanceKey;
 }
 
-export function clearActiveContext() {
-  _schemaElement = null;
-  _formEngine = null;
-  _instanceKey = null;
-  _formEl = null;
-  _index = new Map();
-  clearTimeout(_debounceTimer);
-}
-
 /**
  * §9 "Coloring Index" — a flat path→element map built after every form render
  * or structural change, so a plain value-change recompute can walk it in O(n)

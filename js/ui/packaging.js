@@ -15,6 +15,7 @@
 // validation.validateSchema() only asks for confirmation (dialogs.js).
 
 import { validateSchema } from './validation.js';
+import { isEmpty } from '../core/coloringService.js';
 import { buildPackage } from '../core/packager.js';
 import { validateProfile, validatePackage, activeValues, isBlank } from '../core/exportProfile.js';
 import * as settingsStore from '../core/settingsStore.js';
@@ -35,16 +36,12 @@ let bundledProfiles = null; // loaded once, on first open
 let userProfiles = []; // survives the session even if localStorage doesn't
 let activeProfile = null;
 
-function isEmptyValue(value) {
-  return value === undefined || value === null || value === '';
-}
-
 /** Gates the toolbar's "Create Submission Package" button: a schema must be
  *  loaded AND at least one field/radio selection somewhere in the packet must
  *  have data — an empty packet has nothing worth zipping up (§19 step 1). */
 function packetHasData(formEngine) {
   for (const state of formEngine.getAllFormStates().values()) {
-    if (Object.values(state.fieldValues).some((v) => !isEmptyValue(v))) return true;
+    if (Object.values(state.fieldValues).some((v) => !isEmpty(v))) return true;
     if (Object.keys(state.radioSelections).length > 0) return true;
   }
   return false;

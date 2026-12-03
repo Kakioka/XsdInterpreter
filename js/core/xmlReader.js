@@ -139,10 +139,10 @@ export function walkContainerBody(xmlEl, schemaElement, currentPath, state) {
 
   const knownChildNames = possibleDirectChildTagNames(schemaElement.children);
   for (const domChild of xmlEl.children) {
-    if (!knownChildNames.has(domChild.tagName.toLowerCase())) {
+    if (!knownChildNames.has(domChild.localName.toLowerCase())) {
       state.unmatchedFields.push({
         formName: schemaElement.elementName,
-        xmlPath: joinPath(currentPath, domChild.tagName),
+        xmlPath: joinPath(currentPath, domChild.localName),
         value: domChild.textContent,
       });
     }
@@ -279,7 +279,7 @@ function readRepeatingEntrySiblings(xmlEl, entryWrapper, path, state) {
   const groups = [];
   let current = null;
   for (const domChild of xmlEl.children) {
-    const tag = domChild.tagName.toLowerCase();
+    const tag = domChild.localName.toLowerCase(); // localName: `:scope > Name` lookups match a prefixed tag too
     if (startTagNames.has(tag)) {
       current = [];
       groups.push(current);

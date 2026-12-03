@@ -42,6 +42,18 @@ export function joinPath(prefix, name) {
   return prefix ? `${prefix}.${name}` : name;
 }
 
+/** True if `key` is `prefix` itself, or continues it with `.` (nested field) or
+ *  `[` (repeating index) — the one rule for every "under this path" operation.
+ *  Case-sensitive: callers compare like-cased strings. */
+export function hasPathPrefix(key, prefix) {
+  return key === prefix || key.startsWith(`${prefix}.`) || key.startsWith(`${prefix}[`);
+}
+
+export function lastPathSegment(path) {
+  const idx = path.lastIndexOf('.');
+  return idx === -1 ? path : path.slice(idx + 1);
+}
+
 /** Every kind==='SequenceContainer' node this parser has ever produced (the
  *  repeating-Entry idiom, a choice-option wrapper) is ALSO isGeneratedWrapper —
  *  so checking isGeneratedWrapper alone is equivalent for those, and correctly
@@ -119,11 +131,6 @@ function stripPrefix(qname) {
 
 function isXsPrimitive(qname) {
   return XS_BUILTIN_TYPES.has(stripPrefix(qname));
-}
-
-function lastSegment(path) {
-  const idx = path.lastIndexOf('.');
-  return idx === -1 ? path : path.slice(idx + 1);
 }
 
 function parseOccurs(particleEl) {
@@ -483,10 +490,6 @@ export class SchemaParser {
     this.rootElementName = rootElementName;
   }
 
-  setRootElementName(name) {
-    this.rootElementName = name;
-  }
-
   /**
    * §4 "Global Element Lookup": try a top-level xs:element[@name], then fall
    * back to an inline declaration nested inside the packet root's own content
@@ -774,7 +777,7 @@ export class SchemaParser {
     // minOccurs/maxOccurs (e.g. PriorNameList itself is minOccurs="0"). Reconciling
     // "0 required entries because the outer element is optional" vs. "this literal
     // XSD attribute defaults to 1" is a validator-level judgment call, not a parser one.
-    const parentName = lastSegment(parentPath);
+    const parentName = lastPathSegment(parentPath);
     const entryName = `${parentName}Entry`;
     const entryPath = joinPath(parentPath, entryName);
     return [
@@ -814,7 +817,7 @@ export class SchemaParser {
    * _parseParticlesFromList's own per-parent counter.
    */
   _parseChoiceGroup(choiceEl, parentPath, choiceIndex = 1) {
-    const parentName = lastSegment(parentPath);
+    const parentName = lastPathSegment(parentPath);
     const choiceName = choiceIndex > 1 ? `${parentName}Choice${choiceIndex}` : `${parentName}Choice`;
     const choicePath = joinPath(parentPath, choiceName);
     const { minOccurs, maxOccurs } = parseOccurs(choiceEl);

@@ -7,6 +7,8 @@
 // a generic browser event-dispatch primitive, not a rendering/DOM dependency (no
 // querySelector, no createElement, no document access anywhere in this file).
 
+import { hasPathPrefix } from './parser.js';
+
 // ---------------------------------------------------------------------------
 // FormInstanceKey (spec §2)
 // ---------------------------------------------------------------------------
@@ -48,12 +50,6 @@ export function keyOf(instanceKey) {
 
 export function createEmptyFormState() {
   return { fieldValues: {}, repeatingInstanceCounts: {}, radioSelections: {}, unmatchedFields: [], isDirty: false };
-}
-
-/** True if `key` is `prefix` itself, or continues it with `.` (nested field) or
- *  `[` (repeating index) — the shared rule for every "under this path" operation. */
-function hasPathPrefix(key, prefix) {
-  return key === prefix || key.startsWith(`${prefix}.`) || key.startsWith(`${prefix}[`);
 }
 
 // ---------------------------------------------------------------------------
@@ -138,11 +134,6 @@ export class FormEngine extends EventTarget {
 
   setValueSilently(path, value) {
     this._getOrCreateActiveState().fieldValues[path.toLowerCase()] = value;
-  }
-
-  /** Returns a COPY of all stored values for the active form. */
-  getAllValues() {
-    return { ...this._getOrCreateActiveState().fieldValues };
   }
 
   setAllValues(dict) {

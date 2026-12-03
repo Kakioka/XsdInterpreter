@@ -111,10 +111,6 @@ export function closeModal(dialog) {
   dialog.close();
 }
 
-export function isModalOpen(dialog) {
-  return !!dialog?.open;
-}
-
 /**
  * Whether the busy overlay is up. Its being modal already keeps keystrokes
  * from reaching the page; the shortcut handlers check this as well, as a

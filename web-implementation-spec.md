@@ -301,6 +301,7 @@ if (context is xs:all)            → treat as non-repeating sequence (transpare
 if (context is xs:group ref)      → expand inline (transparent)
 if (has named complexType)        → 'GroupContainer'
 if (xsdDataType is xs:boolean)    → 'Checkbox'
+if (enumeration is exactly ["X"]) → 'Checkbox'   // "X-enum" checkbox: checked = "X", unchecked = element omitted
 if (enumerationValues.length > 0) → 'Dropdown'
 if (xsdDataType is xs:date or xs:dateTime) → 'DatePicker'
 if (xsdDataType is xs:integer, xs:int, xs:long, xs:short, xs:byte, xs:nonNegativeInteger, etc.) → 'NumericInput'
@@ -431,7 +432,6 @@ class FormEngine {
   getValue(path)          {}
   setValue(path, value)   {}   // fires controlValueChanged event
   setValueSilently(path, value) {}  // no event
-  getAllValues()          {}   // returns copy of all stored values for active form
   setAllValues(dict)      {}
 
   getRepeatingInstanceCount(basePath) {}
@@ -607,7 +607,7 @@ function rewriteInstancePaths(instanceRootEl, basePath, index) {
   const rewrite = (attrName) => {
     instanceRootEl.querySelectorAll('[' + attrName + ']').forEach(el => {
       const p = el.dataset[attrName === 'data-path' ? 'path' : 'choicePath'];
-      if (p === basePath || p.startsWith(basePath + '.')) {
+      if (hasPathPrefix(p, basePath)) {  // §8
         el.dataset[attrName === 'data-path' ? 'path' : 'choicePath'] = indexedBase + p.slice(basePath.length);
       }
     });
@@ -656,6 +656,18 @@ function joinPath(prefix, name) {
 
 Using `prefix + '.' + name` directly (without the empty-prefix guard) produces a leading-dot path (`.SampleEventLog` instead of `SampleEventLog`) at the root of every form tree, which then fails every subsequent `fieldValues` lookup under that root. `joinPath` is the only sanctioned way to extend a path in this codebase — see §10 and §11.
 
+### `hasPathPrefix` helper
+
+Every "everything under this path" operation — purge, snapshot, rename, unregister, the renderer's path rewriting, the writer's and coloring service's "does this branch hold data" scans — uses one shared rule, also in `js/core/parser.js`:
+
+```js
+function hasPathPrefix(key, prefix) {
+  return key === prefix || key.startsWith(prefix + '.') || key.startsWith(prefix + '[');
+}
+```
+
+A bare `startsWith(prefix)` is wrong (`Amount` would match `AmountDue`), and checking only `.` misses the `[i]` instances of a repeating node. Callers lower-case both sides first when comparing map keys.
+
 ---
 
 ## 9. Coloring Service
@@ -700,7 +712,7 @@ Two things activate a subtree besides a value:
 - **An explicit radio selection.** The branch the user picked is always an active context, however dormant its surroundings — picking a branch is a commitment to filling it. (This matters: the alternative lets an incomplete selected branch reach the XML with no warning.)
 - **An existing repeating instance.** A row exists only because the user clicked Add or an XML load created it, so every instance walks in an active context, and a repeating child with `count > 0` counts as a descendant value for its parent's activation.
 
-`hasAnyDescendantValue` is about *engagement*, not completeness, and differs from `hasValue` in one case: an unchecked checkbox (boolean `false`) does not count. FormEngine's flush writes `false` for every unchecked checkbox the moment a form renders, so counting it would activate every container holding one and collapse the whole mechanism. An unchecked box still counts as **complete** — it is answered, just not evidence of engagement. `hasAnyDescendantValue` also ignores unselected radio branches, so data stranded in a branch the user swapped away from never activates anything.
+`hasAnyDescendantValue` is about *engagement*, not completeness, and differs from a plain non-empty check (`!isEmpty(value)`) in one case: an unchecked checkbox (boolean `false`) does not count. FormEngine's flush writes `false` for every unchecked checkbox the moment a form renders, so counting it would activate every container holding one and collapse the whole mechanism. An unchecked box still counts as **complete** — it is answered, just not evidence of engagement. `hasAnyDescendantValue` also ignores unselected radio branches, so data stranded in a branch the user swapped away from never activates anything.
 
 ### Color Rules
 
@@ -1010,6 +1022,7 @@ function buildChoiceNodes(parentEl, choiceElement, state, path):
 ### Value Formatting
 
 - `Checkbox`: `true` → `"true"`, `false` → `"false"`
+- X-enum `Checkbox` (§4): `true` → `"X"`; anything else omits the element (an `"X"`-only enumeration has no valid unchecked text)
 - `DatePicker`: emit as-is (browser date inputs use ISO format `YYYY-MM-DD`)
 - Others: `String(value).trim()`
 
@@ -1024,6 +1037,8 @@ Parses an XML file back into FormState for all forms.
 ### Algorithm
 
 Uses the same `isTransparent` / `isAttribute` / `isLeaf` / `isRepeatingContentContainer` / `joinPath` helpers defined in §10.
+
+**Tag names are compared by `localName`, never `tagName`.** Every `:scope > Name` lookup matches an element's local name, so a document that writes its elements with a namespace prefix (`<p:FormName>`) is found by those lookups. `tagName` would be `p:FormName`, so any check built on it — the unmatched-field scan below, the occurrence grouping of a repeating Entry wrapper's sibling fields — would disagree with the lookups: every field reported as unmatched, every such repeating group read as zero rows.
 
 **Namespace note:** a real MeF submission read back in will be namespace-qualified (§3, §10). No changes are needed to the `:scope > Name` queries below for that — CSS type selectors without a namespace prefix match an element by local name regardless of namespace per the Selectors spec, so `querySelector`/`querySelectorAll` on a namespaced `DOMParser` document continue to work unchanged. `getAttribute('documentId')` similarly matches an unqualified attribute regardless of the element's own namespace. **Unverified without a real sample schema:** re-confirm both assumptions once one is available (see the MeF Compatibility Checklist near the end of this document).
 
@@ -1063,10 +1078,10 @@ function walkContainerBody(xmlEl, schemaElement, currentPath, state):
 
   const knownChildNames = possibleDirectChildTagNames(schemaElement.children)
   for each domChild of xmlEl.children:      // direct element children only
-    if (!knownChildNames.has(domChild.tagName.toLowerCase())):
+    if (!knownChildNames.has(domChild.localName.toLowerCase())):  // localName — see below
       state.unmatchedFields.push({
         formName: schemaElement.elementName,
-        xmlPath: joinPath(currentPath, domChild.tagName),
+        xmlPath: joinPath(currentPath, domChild.localName),
         value: domChild.textContent
       })
 
@@ -1532,11 +1547,6 @@ class UndoService {
 
   redo(ctx) { /* mirror of undo */ }
   clearHistory() { this._undoStack = []; this._redoStack = []; this._notifyChanged(); }
-
-  suppressRecording() {
-    // Returns a disposable that sets/restores _isReplaying
-    // Use with try/finally
-  }
 }
 ```
 
@@ -2008,6 +2018,8 @@ function selectRadioGroupBranches(rootEl, formState) {
     }
     passes++;
   }
+  // X-enum branches (see below): derive each one's value from the selection.
+  rootEl.querySelectorAll('.radio-group').forEach(rgEl => syncXEnumValues(rgEl, rgEl.dataset.selectedBranch ?? null));
 }
 
 function selectRadioGroupBranchesPass(rootEl, formState, normalisedKeys) {
@@ -2027,6 +2039,8 @@ function selectRadioGroupBranchesPass(rootEl, formState, normalisedKeys) {
   return anyChanged;
 }
 ```
+
+**X-enum branches.** When a choice option's entire content is one X-enum checkbox (§4), no control is rendered for it: selecting the option *is* checking the box. Its stored value is therefore derived from the selection — `true` for the selected option, cleared for every other — and is re-derived on every radio change, on "Clear selection", and at the end of `selectRadioGroupBranches`. The last one is what makes undo/redo right: actions restore only the selection and replay through a re-render (§14). Without it, a cleared, swapped or undone selection leaves `true` behind, the writer's no-selection fallback (§10, invariant 17) writes the abandoned option, and validation reports two populated branches.
 
 ---
 

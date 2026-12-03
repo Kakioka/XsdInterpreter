@@ -20,6 +20,7 @@ import {
 } from '../core/parser.js';
 import { FormEngine, FormInstanceKey, createEmptyFormState, keyOf } from '../core/formEngine.js';
 import { readPacket } from '../core/xmlReader.js';
+import { isEmpty } from '../core/coloringService.js';
 import { buildPacketXml } from '../core/xmlWriter.js';
 import { buildZip } from '../core/packager.js';
 import { UndoService, FormAddAction, FormRemoveAction, FillTestDataAction, ContainerFillAction, ContainerClearAction, ClearAllAction } from '../core/undoService.js';
@@ -271,7 +272,7 @@ async function switchRoot() {
   const hasWork = [...appState.formEngine.getAllFormStates().values()].some(
     (s) =>
       s.isDirty ||
-      Object.values(s.fieldValues || {}).some((v) => !isEmptyValue(v) && v !== false) || // an unticked checkbox stores false
+      Object.values(s.fieldValues || {}).some((v) => !isEmpty(v) && v !== false) || // an unticked checkbox stores false
       Object.values(s.radioSelections || {}).some(Boolean)
   );
   if (
@@ -615,10 +616,6 @@ async function saveXml() {
 // comment); this is the part of §17 that isn't.
 // ---------------------------------------------------------------------------
 
-function isEmptyValue(value) {
-  return value === undefined || value === null || value === '';
-}
-
 /**
  * @param {object} schemaElement - the whole active form's root (toolbar Fill
  *   All/Required) or a specific container subtree within it (contextMenu.js's
@@ -683,7 +680,7 @@ function fillActiveForm(schemaElement, parentPath, options) {
   // it to the toolbar-level Fill buttons too avoids ever silently overwriting
   // data the user already entered, regardless of which entry point filled it.
   for (const [path, value] of Object.entries(generated.values)) {
-    if (isEmptyValue(state.fieldValues[path])) {
+    if (isEmpty(state.fieldValues[path])) {
       state.fieldValues[path] = value;
       changed = true;
     }
@@ -740,12 +737,19 @@ function clearActiveFormSection(containerPath, containerEl) {
   appState.formEngine.setDirty(true);
   appState.undoService.recordAction(new ContainerClearAction({ instanceKey, containerPath, before, oldDirty, newDirty: true }));
 
-  containerEl.querySelectorAll('.field-wrapper').forEach((wrapper) => {
+  resetRenderedControls(containerEl);
+}
+
+/** Blanks every rendered control and radio group under `rootEl`, then
+ *  repaints — the DOM half of a clear, which restoreActiveForm can't do (it
+ *  only pushes values that still exist). */
+function resetRenderedControls(rootEl) {
+  rootEl.querySelectorAll('.field-wrapper').forEach((wrapper) => {
     if (!wrapper._controlRef) return;
     wrapper._controlRef.setValue(''); // '' blanks text/numeric/decimal/date/dropdown AND unchecks a checkbox — see controlFactory.setControlValue
     wrapper._controlRef.validate?.(); // clear any stale format-error text now that the field is empty (§16)
   });
-  containerEl.querySelectorAll('.radio-group').forEach((rgEl) => {
+  rootEl.querySelectorAll('.radio-group').forEach((rgEl) => {
     rgEl.querySelectorAll('input[type="radio"]').forEach((r) => {
       r.checked = false;
     });
@@ -754,7 +758,6 @@ function clearActiveFormSection(containerPath, containerEl) {
     });
     delete rgEl.dataset.selectedBranch;
   });
-
   coloringUi.applyAllColors();
 }
 
@@ -793,23 +796,7 @@ function clearActiveForm() {
   appState.undoService.recordAction(new ClearAllAction({ instanceKey, before, oldDirty, newDirty: true }));
 
   const formEl = document.getElementById('form-content-host').firstElementChild;
-  if (!formEl) return;
-  formEl.querySelectorAll('.field-wrapper').forEach((wrapper) => {
-    if (!wrapper._controlRef) return;
-    wrapper._controlRef.setValue(''); // '' blanks text/numeric/decimal/date/dropdown AND unchecks a checkbox — see controlFactory.setControlValue
-    wrapper._controlRef.validate?.(); // clear any stale format-error text now that the field is empty (§16)
-  });
-  formEl.querySelectorAll('.radio-group').forEach((rgEl) => {
-    rgEl.querySelectorAll('input[type="radio"]').forEach((r) => {
-      r.checked = false;
-    });
-    rgEl.querySelectorAll(':scope > .branch-content').forEach((bc) => {
-      bc.style.display = 'none';
-    });
-    delete rgEl.dataset.selectedBranch;
-  });
-
-  coloringUi.applyAllColors();
+  if (formEl) resetRenderedControls(formEl);
 }
 
 // ---------------------------------------------------------------------------
@@ -966,16 +953,13 @@ function init() {
   toolbar.wireLayoutToggle();
   refreshSaveStatus = toolbar.wireSaveStatus(appState);
 
-  document.getElementById('fill-all-btn')?.addEventListener('click', () => {
+  const fillWholeForm = (options) => {
     if (!appState.currentInstanceKey) return;
     const schemaElement = appState.schemaParser.parseGlobalElement(appState.currentInstanceKey.formName);
-    if (schemaElement) fillActiveForm(schemaElement, '', {});
-  });
-  document.getElementById('fill-required-btn')?.addEventListener('click', () => {
-    if (!appState.currentInstanceKey) return;
-    const schemaElement = appState.schemaParser.parseGlobalElement(appState.currentInstanceKey.formName);
-    if (schemaElement) fillActiveForm(schemaElement, '', { requiredOnly: true });
-  });
+    if (schemaElement) fillActiveForm(schemaElement, '', options);
+  };
+  document.getElementById('fill-all-btn')?.addEventListener('click', () => fillWholeForm({}));
+  document.getElementById('fill-required-btn')?.addEventListener('click', () => fillWholeForm({ requiredOnly: true }));
   document.getElementById('clear-all-btn')?.addEventListener('click', () => clearActiveForm());
 }
 
