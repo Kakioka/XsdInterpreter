@@ -138,7 +138,7 @@
           radio(entity, 'SampleEntityForm.EntityTypeChoice.EntityTypeChoiceChoice.EntityTypeChoiceChoiceOption1.IdTypeChoice.IdTypeChoiceChoice') === undefined
       );
       check('RegisteredAddress.addressKind attribute', field(entity, 'SampleEntityForm.RegisteredAddress.addressKind') === 'Physical');
-      check('PriorNameList repeating count = 2', entity.repeatingInstanceCounts['priornamelistentry'] === 2);
+      check('PriorNameList repeating count = 2', entity.repeatingInstanceCounts['sampleentityform.priornamelist.priornamelistentry'] === 2);
       check(
         'PriorNameList instance paths and optional omission',
         field(entity, 'SampleEntityForm.PriorNameList.PriorNameListEntry[0].FormerName') === 'Acme Sample Industries' &&
@@ -152,7 +152,7 @@
         'PaymentMethodChoice: Electronic branch (Option1) selected',
         radio(financial, 'SampleFinancialForm.PaymentMethodChoice.PaymentMethodChoiceChoice') === 'SampleFinancialForm.PaymentMethodChoice.PaymentMethodChoiceChoice.PaymentMethodChoiceChoiceOption1'
       );
-      check('LineItems repeating count = 2', financial.repeatingInstanceCounts['lineitemsentry'] === 2);
+      check('LineItems repeating count = 2', financial.repeatingInstanceCounts['samplefinancialform.lineitems.lineitemsentry'] === 2);
       check(
         'LineItems optional omission on instance [1]',
         field(financial, 'SampleFinancialForm.LineItems.LineItemsEntry[0].LineCategory') === 'A' &&

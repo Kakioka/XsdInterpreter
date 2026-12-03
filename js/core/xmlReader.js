@@ -5,7 +5,7 @@
 //
 // Pure logic beyond DOMParser (a browser global, not app-specific DOM rendering).
 
-import { isTransparent, isAttribute, isLeaf, isRepeatingContentContainer, isChoiceOnlyContainer, joinPath, findSectionAncestry } from './parser.js';
+import { isAttribute, isTagless, isRepeatingContentContainer, joinPath, walkSchema, instancePath, findSectionAncestry } from './parser.js';
 import { FormInstanceKey, createEmptyFormState } from './formEngine.js';
 import { findInstanceIdAttribute, assignInstanceIds } from './instanceIdentity.js';
 
@@ -26,30 +26,16 @@ export function parseValue(rawText, schemaElement) {
 /**
  * The set of XML tag names that could legitimately appear as a DIRECT child for
  * a given list of schema children — used only for unmatched-field detection.
- * Not simply each child's own elementName: a RadioGroup (bare or wrapped in an
- * isChoiceOnlyContainer, e.g. EntityTypeChoice) never appears as a tag itself —
- * every one of ITS options' descendant leaf names is a possible direct child
- * instead, recursively (a branch can itself contain a nested choice-only
- * container, e.g. IdTypeChoice inside EntityTypeChoice's Individual branch).
- * Likewise a repeating, synthetic Entry wrapper (isGeneratedWrapper, e.g.
- * AuthenticationHeader.xsd's Submission's own repeating group) never emits a
- * tag of its own either — its children's own possible tag names are possible
- * direct children of ITS parent instead, same recursive treatment.
+ * A tagless child (a RadioGroup and its options, a choice-only container, a
+ * synthetic Entry wrapper — see isTagless) contributes its own children's
+ * possible tags instead, recursively.
  */
 function possibleDirectChildTagNames(children) {
   const names = new Set();
   for (const child of children) {
     if (isAttribute(child)) continue;
-    const radioGroup = child.kind === 'RadioGroup' ? child : isChoiceOnlyContainer(child) ? child.children.find((c) => !isAttribute(c)) : null;
-    if (radioGroup) {
-      for (const option of radioGroup.children) {
-        for (const name of possibleDirectChildTagNames(option.children)) names.add(name);
-      }
-    } else if (isTransparent(child)) {
-      for (const name of possibleDirectChildTagNames(child.children)) names.add(name);
-    } else {
-      names.add(child.elementName.toLowerCase());
-    }
+    if (isTagless(child)) for (const name of possibleDirectChildTagNames(child.children)) names.add(name);
+    else names.add(child.elementName.toLowerCase());
   }
   return names;
 }
@@ -148,109 +134,77 @@ export function walkContainerBody(xmlEl, schemaElement, currentPath, state) {
     }
   }
 
-  for (const child of schemaElement.children.filter((c) => !isAttribute(c))) {
-    walkElement(xmlEl, child, currentPath, state);
-  }
+  readChildren(xmlEl, schemaElement, currentPath, state);
+}
+
+function readChildren(xmlEl, schemaElement, path, state) {
+  for (const child of schemaElement.children) walkSchema(child, path, readVisitor, xmlEl, state);
+}
+
+function childrenByTag(xmlEl, tagName) {
+  return xmlEl.querySelectorAll(`:scope > ${tagName}`);
 }
 
 /**
  * `xmlEl` is the PARENT DOM element (schemaElement's tag, if any, is a *child*
  * of xmlEl). `path` is that parent's own full path — the prefix schemaElement's
- * name gets joined onto. This mirrors buildNodes' path contract exactly (§10).
+ * name gets joined onto. This mirrors buildNodes' path contract exactly (§10),
+ * and readVisitor mirrors xmlWriter's writeVisitor shape for shape.
  */
 export function walkElement(xmlEl, schemaElement, path, state) {
-  if (schemaElement.kind === 'RadioGroup') {
-    const choicePath = joinPath(path, schemaElement.elementName);
-    for (const option of schemaElement.children) {
+  walkSchema(schemaElement, path, readVisitor, xmlEl, state);
+}
+
+/** Visitor args: `(xmlEl, state)` — the element this node's tags are looked up in. */
+const readVisitor = {
+  radioGroup(radioGroup, choicePath, xmlEl, state) {
+    for (const option of radioGroup.children) {
       const firstRealChild = option.children.find((c) => !isAttribute(c));
       if (firstRealChild && xmlEl.querySelector(`:scope > ${firstRealChild.elementName}`)) {
-        const optionPath = joinPath(choicePath, option.elementName);
-        // radioSelections stores the option's own STATIC elementPath (the
-        // format formRenderer.js's setRadioSelection call uses, and what
-        // showBranch/selectRadioGroupBranches compare against to restore the
-        // UI) — never the runtime `optionPath` computed above, which is
-        // index-bearing whenever this RadioGroup sits inside a repeating
-        // instance and would never match that static comparison.
+        // The option's STATIC elementPath, like every radioSelections value —
+        // see parser.js resolveOption.
         state.radioSelections[choicePath.toLowerCase()] = option.elementPath;
-        // Option wrapper emits no XML tag (still transparent), but its name
-        // still contributes a path segment for field keys — see the matching
-        // note in xmlWriter.js's buildChoiceNodes; must mirror it exactly so
-        // reads and writes (and rendered controls, keyed by elementPath) agree.
-        for (const grandchild of option.children) {
-          walkElement(xmlEl, grandchild, optionPath, state);
-        }
+        // Tagless, but its name is a path segment — mirrors writeChoice.
+        walkSchema(option, choicePath, readVisitor, xmlEl, state);
         break;
       }
     }
-    return;
-  }
+  },
 
-  if (isRepeatingContentContainer(schemaElement)) {
-    const entryWrapper = schemaElement.children.find((c) => !isAttribute(c));
-    const instances = xmlEl.querySelectorAll(`:scope > ${schemaElement.elementName}`);
-    const entryPath = joinPath(joinPath(path, schemaElement.elementName), entryWrapper.elementName);
-    state.repeatingInstanceCounts[entryWrapper.elementName.toLowerCase()] = instances.length;
-    instances.forEach((inst, i) => {
-      for (const grandchild of entryWrapper.children) {
-        walkElement(inst, grandchild, `${entryPath}[${i}]`, state);
-      }
-    });
-    return;
-  }
+  repeating(element, path, xmlEl, state) {
+    if (element.isGeneratedWrapper) return readRepeatingEntrySiblings(xmlEl, element, path, state);
+    // A REAL repeating element (e.g. HI's DependentInformation): each
+    // occurrence is its own tag directly under xmlEl.
+    const instances = childrenByTag(xmlEl, element.elementName);
+    state.repeatingInstanceCounts[path.toLowerCase()] = instances.length;
+    instances.forEach((inst, i) => walkContainerBody(inst, element, instancePath(path, i), state));
+  },
 
-  if (schemaElement.isRepeating && schemaElement.isGeneratedWrapper) {
-    readRepeatingEntrySiblings(xmlEl, schemaElement, path, state);
-    return;
-  }
+  attribute() {}, // read by the parent's walkContainerBody
 
-  if (schemaElement.isRepeating && !schemaElement.isGeneratedWrapper) {
-    // A REAL (non-synthetic) repeating element — e.g. HI's "DependentInformation"
-    // (maxOccurs=99, parser.js's _finishComplexType) — counterpart of
-    // xmlWriter.js's matching branch. Each occurrence is its own
-    // <DependentInformation> tag directly under xmlEl (unlike the
-    // generated-Entry case above, which has no tag of its own), so this is
-    // just walkContainerBody run once per occurrence at its own `[i]`-indexed path.
-    const instances = xmlEl.querySelectorAll(`:scope > ${schemaElement.elementName}`);
-    const entryPath = joinPath(path, schemaElement.elementName);
-    state.repeatingInstanceCounts[schemaElement.elementName.toLowerCase()] = instances.length;
-    instances.forEach((inst, i) => walkContainerBody(inst, schemaElement, `${entryPath}[${i}]`, state));
-    return;
-  }
-
-  if (isChoiceOnlyContainer(schemaElement)) {
-    // A named element whose entire content model is a bare xs:choice (e.g.
-    // EntityTypeChoice) never appears as an XML tag either — see
-    // isChoiceOnlyContainer in parser.js. xmlEl stays the same (its RadioGroup
-    // child's branch fields are direct children of xmlEl, not of a wrapper);
-    // only the path gains this element's name as a segment.
-    const radioGroup = schemaElement.children.find((c) => !isAttribute(c));
-    walkElement(xmlEl, radioGroup, joinPath(path, schemaElement.elementName), state);
-    return;
-  }
-
-  if (isTransparent(schemaElement)) {
-    // Defensive fallback; no current construct reaches this (RadioGroup and the
-    // repeating-content-container / choice-only-container shapes are all
-    // handled above already).
-    for (const child of schemaElement.children) walkElement(xmlEl, child, path, state);
-    return;
-  }
-
-  if (isAttribute(schemaElement)) return; // read by the parent's walkContainerBody, never visited directly
-
-  const currentPath = joinPath(path, schemaElement.elementName);
-
-  if (isLeaf(schemaElement)) {
-    const childEl = xmlEl.querySelector(`:scope > ${schemaElement.elementName}`);
-    if (childEl) state.fieldValues[currentPath.toLowerCase()] = parseValue(childEl.textContent, schemaElement);
+  leaf(element, path, xmlEl, state) {
+    const childEl = xmlEl.querySelector(`:scope > ${element.elementName}`);
+    if (childEl) state.fieldValues[path.toLowerCase()] = parseValue(childEl.textContent, element);
     // else: absent from XML — leave unset; completeness/coloring will flag it if required
-    return;
-  }
+  },
 
-  // Container
-  const childEl = xmlEl.querySelector(`:scope > ${schemaElement.elementName}`);
-  if (childEl) walkContainerBody(childEl, schemaElement, currentPath, state);
-}
+  container(element, path, xmlEl, state) {
+    if (isRepeatingContentContainer(element)) {
+      // The outer container's tag repeats once per entry; the Entry wrapper has none.
+      const entry = element.children.find((c) => !isAttribute(c));
+      const entryPath = joinPath(path, entry.elementName);
+      const instances = childrenByTag(xmlEl, element.elementName);
+      state.repeatingInstanceCounts[entryPath.toLowerCase()] = instances.length;
+      instances.forEach((inst, i) => readChildren(inst, entry, instancePath(entryPath, i), state));
+      return;
+    }
+    // Choice-only container or non-repeating generated wrapper: no tag, so
+    // its children are looked up in xmlEl itself; the path still gains its name.
+    if (isTagless(element)) return readChildren(xmlEl, element, path, state);
+    const childEl = xmlEl.querySelector(`:scope > ${element.elementName}`);
+    if (childEl) walkContainerBody(childEl, element, path, state);
+  },
+};
 
 /**
  * The counterpart, on the READ side, of xmlWriter.js's buildNodes fix for the
@@ -271,8 +225,7 @@ export function walkElement(xmlEl, schemaElement, path, state) {
  * fuller content-model matcher than this to detect occurrence boundaries,
  * which nothing in the sample schema set currently exercises).
  */
-function readRepeatingEntrySiblings(xmlEl, entryWrapper, path, state) {
-  const entryPath = joinPath(path, entryWrapper.elementName);
+function readRepeatingEntrySiblings(xmlEl, entryWrapper, entryPath, state) {
   const entryTagNames = possibleDirectChildTagNames(entryWrapper.children);
   const startTagNames = possibleDirectChildTagNames([entryWrapper.children[0]]);
 
@@ -288,7 +241,7 @@ function readRepeatingEntrySiblings(xmlEl, entryWrapper, path, state) {
     else current = null; // a tag outside the entry's own shape ends the current run
   }
 
-  state.repeatingInstanceCounts[entryWrapper.elementName.toLowerCase()] = groups.length;
+  state.repeatingInstanceCounts[entryPath.toLowerCase()] = groups.length;
   groups.forEach((groupEls, i) => {
     // A scratch element scoped to just this one occurrence's own tags, so the
     // `:scope > Tag` lookups walkElement/walkContainerBody do below see only
@@ -296,9 +249,6 @@ function readRepeatingEntrySiblings(xmlEl, entryWrapper, path, state) {
     // trailing sibling content that follows the whole repeating group.
     const scratch = xmlEl.ownerDocument.createElementNS(xmlEl.namespaceURI, 'scratch');
     for (const el of groupEls) scratch.appendChild(el.cloneNode(true));
-    const instancePath = `${entryPath}[${i}]`;
-    for (const grandchild of entryWrapper.children) {
-      walkElement(scratch, grandchild, instancePath, state);
-    }
+    readChildren(scratch, entryWrapper, instancePath(entryPath, i), state);
   });
 }

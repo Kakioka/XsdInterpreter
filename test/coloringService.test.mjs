@@ -395,7 +395,7 @@ test('repeating sections: each instance is colored at its own [i] path, in an ac
       [`${entryPath}[0].nameuseduntil`]: '2020-01-01',
     },
     {},
-    { priornamelistentry: 2 }
+    { [entryPath]: 2 }
   );
   const { colors, errors } = analyzeForm(entity, state);
 
@@ -414,7 +414,7 @@ test('repeating sections: each instance is colored at its own [i] path, in an ac
   const complete = emptyFormState(
     { ...state.fieldValues, [`${entryPath}[0].namechangereason`]: 'Rebrand' },
     {},
-    { priornamelistentry: 1 }
+    { [entryPath]: 1 }
   );
   const completeColors = computeAllColors(entity, complete);
   assert.equal(completeColors.get(`${entryPath}[0]`), 'Green');
@@ -425,7 +425,7 @@ test('repeating sections: each instance is colored at its own [i] path, in an ac
 test('a blank row the user just added is Red and reports — it must not reach the XML silently', () => {
   const entity = parser.parseGlobalElement('SampleEntityForm');
   const entryPath = 'sampleentityform.priornamelist.priornamelistentry';
-  const { colors, errors } = analyzeForm(entity, emptyFormState({}, {}, { priornamelistentry: 1 }));
+  const { colors, errors } = analyzeForm(entity, emptyFormState({}, {}, { [entryPath]: 1 }));
 
   assert.equal(colors.get(`${entryPath}[0]`), 'Red');
   assert.equal(colors.get('sampleentityform.priornamelist'), 'Red', 'adding a row activates the optional list that holds it');
@@ -493,12 +493,12 @@ test('occurrence bounds: too few is activation-gated, too many always reports', 
   assert.deepEqual(paths(analyzeForm(entry({}), emptyFormState()).errors), []);
 
   // One row added — the list is active now, and one row is below the minimum.
-  const under = analyzeForm(entry({}), emptyFormState({}, {}, { listentry: 1 })).errors;
+  const under = analyzeForm(entry({}), emptyFormState({}, {}, { 'list.listentry': 1 })).errors;
   assert.deepEqual(paths(under), ['occurrence:List.ListEntry']);
   assert.match(under[0].message, /At least 2 required, found 1/);
 
   // Over the maximum is a data error the schema forbids outright.
-  const over = analyzeForm(entry({}), emptyFormState({}, {}, { listentry: 4 })).errors;
+  const over = analyzeForm(entry({}), emptyFormState({}, {}, { 'list.listentry': 4 })).errors;
   assert.equal(over.filter((e) => /At most 3 allowed, found 4/.test(e.message)).length, 1);
 });
 

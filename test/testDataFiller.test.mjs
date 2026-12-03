@@ -122,7 +122,7 @@ test('repeating sections fill the instances that exist, at their [i] paths', () 
   const entity = parser.parseGlobalElement('SampleEntityForm');
   const entryPath = 'sampleentityform.priornamelist.priornamelistentry';
 
-  const { values } = generateValues(entity, { instanceCounts: { priornamelistentry: 2 } });
+  const { values } = generateValues(entity, { instanceCounts: { [entryPath]: 2 } });
   assert.notEqual(values[`${entryPath}[0].formername`], undefined);
   assert.notEqual(values[`${entryPath}[1].formername`], undefined);
   assert.equal(values[`${entryPath}[2].formername`], undefined);
@@ -133,8 +133,8 @@ test('repeating sections fill the instances that exist, at their [i] paths', () 
 test('instanceCounts reports only counts RAISED above what was passed in', () => {
   const entity = parser.parseGlobalElement('SampleEntityForm');
   // PriorNameList is minOccurs="0", so a zero count needs no raising.
-  const { instanceCounts } = generateValues(entity, { instanceCounts: { priornamelistentry: 2 } });
-  assert.equal(instanceCounts.priornamelistentry, undefined, 'an already-sufficient count must not be reported');
+  const { instanceCounts } = generateValues(entity, { instanceCounts: { 'sampleentityform.priornamelist.priornamelistentry': 2 } });
+  assert.equal(instanceCounts['sampleentityform.priornamelist.priornamelistentry'], undefined, 'an already-sufficient count must not be reported');
 });
 
 test('a scoped fill (parentPath set) produces paths under that container only', () => {

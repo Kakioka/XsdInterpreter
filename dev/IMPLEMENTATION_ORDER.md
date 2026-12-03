@@ -369,7 +369,7 @@ dialogs, the busy overlay or the status notice; checked by hand only.
 
 ---
 
-## Phase 7 — Structural refactor milestone
+## Phase 7 — Structural refactor milestone — **DONE**
 
 The largest architectural item in either document. Do it here, not earlier: Phase 1 already
 merged coloring+validation into one walk (A.2), so this unification starts from five dispatch
@@ -381,6 +381,49 @@ sites instead of six.
   second walker since they traverse in opposite directions.
 - **B A.1** — fix repeating-instance-count keying (bare `elementName` → full runtime path) in the
   same pass, since it touches the identical six modules.
+
+**Where it landed:** `parser.js` gained `walkSchema(element, parentPath, visitor, ...args)` — the
+one shape dispatch (radioGroup / repeating / attribute / leaf / container) and path builder — plus
+`isTagless`, `isLeafLike`, `instancePath`, `instanceCount`, `resolveOption`. Visitors over it:
+`coloringService.js` (the main walk *and* `hasAnyDescendantValue` / `allRequiredChildrenComplete` /
+`allChildrenComplete` / branch completeness, which were four more private dispatches),
+`xmlWriter.js`, `xmlReader.js`, `testDataFiller.js`. Counts are keyed by the repeating node's
+runtime path everywhere: `FormEngine` (`snapshotUnderPathPrefix` now returns counts,
+`renamePathPrefix` moves them, `purgeValuesUnderPathPrefix(prefix, {keepCounts})`),
+`undoService.js` (actions use `elementPathBase` as the key; `RepeatingInstanceRemoveAction`
+snapshots nested counts), `formRenderer.js`, `app.js`. `autosaveStore.migrateLegacyCounts` re-keys
+snapshots saved before this. New suite `test/schemaWalk.test.mjs` (one element repeated under
+three parents, one of them itself repeating); count keys updated in five suites and in
+`dev/phase2/3/4/6/9-check.html`. Spec §6, §7, §10, §11, WALKTHROUGH and CLAUDE.md updated.
+
+**Decisions taken:**
+
+- **Visitors recurse themselves** rather than getting `onContainerEnter`/`onContainerExit` hooks.
+  Coloring folds values bottom-up while threading activation top-down, and the writer needs
+  per-instance control of which element children go into; a visitor that calls `walkSchema` on
+  its children keeps both natural, and the walker still owns shape and path.
+- **The reader shares the walker.** It walks the *schema* and looks the XML up, so the direction
+  isn't actually opposite; the backlog's "may need a second walker" didn't materialize. What stays
+  mirrored between writer and reader is only the XML tag mapping (`isTagless`,
+  `isRepeatingContentContainer`).
+- **`formRenderer.js` keeps its `kind` switch.** Through `walkSchema` a childless GroupContainer
+  (empty `<xs:complexType/>`) becomes a leaf, and the renderer would give it a text input for an
+  element that can't hold text. The renderer now keys counts and instance paths by the section's
+  runtime `data-path`, which also fixes **Add inside a nested repeating section**: new instances
+  used the static `elementPath`, dropping the outer `[i]`.
+- **Scoped (context-menu) fill now inflates required repeating sections too.** It was whole-form
+  only because a scoped snapshot couldn't carry counts; now it can.
+- **Clear This Section keeps the rows** explicitly (`keepCounts`), since purge would now reach
+  nested counts. Removing an instance still drops its nested counts.
+- **Behavior changes at the edges, all toward consistency:** a non-repeating generated wrapper
+  outside a radio group (not produced by any current schema) now contributes its path segment in
+  the writer/reader/filler as it already did in coloring and rendering; a repeating radio option
+  counts its instances for "has data".
+
+**Not done:** no browser harness was run for this phase (no browser available to the agent) —
+the renderer's nested-repeat fix and the `phase*-check.html` key updates are unverified in a
+browser. No fixture has a repeating section inside a repeating section, so the nested case is
+covered only by `test/schemaWalk.test.mjs` on the core side.
 
 ---
 

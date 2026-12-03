@@ -131,7 +131,7 @@
         addBtn.click();
         addBtn.click();
         check('Two Add clicks produce two repeating instances', repeatingSectionEl.querySelectorAll('.repeating-instance').length === 2);
-        check('formEngine repeating instance count tracks the two adds', formEngine.getRepeatingInstanceCount('PriorNameListEntry') === 2);
+        check('formEngine repeating instance count tracks the two adds', formEngine.getRepeatingInstanceCount('SampleEntityForm.PriorNameList.PriorNameListEntry') === 2);
 
         const instanceDivs = repeatingSectionEl.querySelectorAll('.repeating-instance');
         setInputAndFireChange(instanceDivs[0].querySelector('.field-wrapper[data-path$="FormerName"] input'), 'First Name');
@@ -148,7 +148,7 @@
           'Remaining instance re-indexed from [1] to [0], value moved with it, count updated',
           formEngine.getValue('SampleEntityForm.PriorNameList.PriorNameListEntry[0].FormerName') === 'Second Name' &&
             formEngine.getValue('SampleEntityForm.PriorNameList.PriorNameListEntry[1].FormerName') === undefined &&
-            formEngine.getRepeatingInstanceCount('PriorNameListEntry') === 1
+            formEngine.getRepeatingInstanceCount('SampleEntityForm.PriorNameList.PriorNameListEntry') === 1
         );
         const remainingInput = repeatingSectionEl.querySelector('.repeating-instance .field-wrapper[data-path$="FormerName"] input');
         check("Remaining instance's own data-path was rewritten to [0]", remainingInput.closest('.field-wrapper').dataset.path === 'SampleEntityForm.PriorNameList.PriorNameListEntry[0].FormerName');

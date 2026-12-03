@@ -253,7 +253,7 @@
 
         const key = new FormInstanceKey('Test5Root');
         const state = createEmptyFormState();
-        state.repeatingInstanceCounts['itemlistentry'] = 2;
+        state.repeatingInstanceCounts['test5root.itemlist.itemlistentry'] = 2;
         state.fieldValues['test5root.itemlist.itemlistentry[0].id'] = 'DUPLICATE';
         state.fieldValues['test5root.itemlist.itemlistentry[1].id'] = 'DUPLICATE'; // violates the key's implied uniqueness
         const errors = validateSchema([key], new Map([['test5root', state]]), parser);

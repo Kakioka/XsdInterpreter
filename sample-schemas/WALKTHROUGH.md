@@ -669,7 +669,7 @@ SchemaElement {
 
 **Inflation from sample XML:**
 The XML contains 2 `<PriorNameList>` elements.
-`RepeatingInstanceCounts["PriorNameListEntry"] = 2` (keyed by the synthetic entry name).
+`repeatingInstanceCounts["sampleentityform.priornamelist.priornamelistentry"] = 2` (keyed by the repeating node's runtime path, lowercased).
 The renderer inflates 2 instance rows before `restoreActiveForm()`.
 
 **FormEngine paths:**

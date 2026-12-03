@@ -39,7 +39,7 @@ import * as packagingUi from './packaging.js';
 import * as schemaSettingsUi from './schemaSettings.js';
 import * as autosaveUi from './autosave.js';
 import { installErrorBoundary } from './errorBoundary.js';
-import { computeSchemaKey } from '../core/autosaveStore.js';
+import { computeSchemaKey, migrateLegacyCounts } from '../core/autosaveStore.js';
 import { findInstanceIdAttribute, generateInstanceId } from '../core/instanceIdentity.js';
 import {
   schemaSettingsKey,
@@ -534,7 +534,7 @@ function restoreFromSnapshot(snapshot) {
   for (const key of keys) {
     const stored = keyOf(key);
     if (remaining.has(stored)) {
-      appState.formEngine.restoreFormState(key, remaining.get(stored));
+      appState.formEngine.restoreFormState(key, migrateLegacyCounts(remaining.get(stored)));
       remaining.delete(stored);
     }
   }
@@ -542,7 +542,7 @@ function restoreFromSnapshot(snapshot) {
   // rather than silently dropping entered data — it just isn't reachable from
   // the nav tree (its parsed form name is lower-cased, so it is deliberately
   // never switched to).
-  for (const [storedKey, state] of remaining) appState.formEngine.restoreFormState(FormInstanceKey.parse(storedKey), state);
+  for (const [storedKey, state] of remaining) appState.formEngine.restoreFormState(FormInstanceKey.parse(storedKey), migrateLegacyCounts(state));
 
   // A snapshot from before instanceKeys were kept in manifest order may hold
   // them in add order; sorting is stable, so instances keep their own order.
@@ -652,20 +652,15 @@ function fillActiveForm(schemaElement, parentPath, options) {
   let formEl = document.getElementById('form-content-host').firstElementChild;
 
   // §17 "required repeating sections" inflation: generateValues raises a
-  // required repeating section's target count above what currently exists
-  // (testDataFiller.js's fillRepeatingEntry — its own minOccurs, e.g.
+  // required repeating section's target count to its minOccurs (e.g.
   // AuthenticationHeader.xsd's Submission needing 1-3 SubmissionEntry rows)
-  // but never creates the DOM rows itself. Only done for a whole-form fill:
-  // a scoped/container fill's snapshot (formEngine.snapshotUnderPathPrefix)
-  // can't capture repeatingInstanceCounts (keyed by bare entry name, not
-  // path — see its own comment), so ContainerFillAction's undo/redo has no
-  // way to reflect an inflation here, unlike FillTestDataAction's, whose
-  // snapshot already includes the full dict and whose undo/redo re-renders
-  // the whole form from it (see switchToForm).
-  if (isWholeForm && formEl) {
-    for (const [entryName, count] of Object.entries(generated.instanceCounts)) {
-      if (count > (state.repeatingInstanceCounts[entryName] ?? 0)) {
-        appState.formEngine.setRepeatingInstanceCount(entryName, count);
+  // but never creates the DOM rows itself. Counts are keyed by path (backlog
+  // A.1), so a scoped fill's snapshot captures them too and its undo/redo
+  // re-renders the rows like a whole-form fill's does.
+  if (formEl) {
+    for (const [repeatPath, count] of Object.entries(generated.instanceCounts)) {
+      if (count > (state.repeatingInstanceCounts[repeatPath] ?? 0)) {
+        appState.formEngine.setRepeatingInstanceCount(repeatPath, count);
         changed = true;
       }
     }
@@ -720,11 +715,8 @@ function fillActiveForm(schemaElement, parentPath, options) {
  * rendered controls scoped to `containerEl` directly — restoreActiveForm
  * can't do this half (it only pushes values that still EXIST; it has no way
  * to reflect a deletion), so the DOM reset here is explicit. Repeating
- * instance COUNTS under the prefix are left alone on purpose (purge only
- * touches fieldValues/radioSelections for a full-path-qualified prefix like
- * this one, since repeatingInstanceCounts is keyed by bare entry name, not a
- * path — see FormEngine.purgeValuesUnderPathPrefix) — "clear the content,
- * keep the rows", not "un-add" repeating instances the user added.
+ * instance COUNTS under the prefix are kept on purpose (keepCounts) — "clear
+ * the content, keep the rows", not "un-add" repeating instances the user added.
  */
 function clearActiveFormSection(containerPath, containerEl) {
   if (appState.undoService.isReplaying) return; // §22 invariant 13
@@ -733,7 +725,7 @@ function clearActiveFormSection(containerPath, containerEl) {
   const before = appState.formEngine.snapshotUnderPathPrefix(containerPath);
   const oldDirty = appState.formEngine.isDirty;
 
-  appState.formEngine.purgeValuesUnderPathPrefix(containerPath);
+  appState.formEngine.purgeValuesUnderPathPrefix(containerPath, { keepCounts: true });
   appState.formEngine.setDirty(true);
   appState.undoService.recordAction(new ContainerClearAction({ instanceKey, containerPath, before, oldDirty, newDirty: true }));
 
@@ -777,12 +769,10 @@ function clearActiveForm() {
   if (!state) return;
   if (Object.keys(state.fieldValues).length === 0 && Object.keys(state.radioSelections).length === 0) return; // nothing to clear
 
-  // Unlike clearActiveFormSection's containerPath-scoped snapshot (which
-  // deliberately omits repeatingInstanceCounts — see
-  // formEngine.snapshotUnderPathPrefix), ClearAllAction.undo() restores
-  // repeatingInstanceCounts WHOLESALE from `before`, so it must be captured
-  // here even though redo() never touches it — otherwise undo would wipe out
-  // every repeating row the user had added instead of just restoring content.
+  // ClearAllAction.undo() restores repeatingInstanceCounts WHOLESALE from
+  // `before`, so it must be captured here even though redo() never touches
+  // it — otherwise undo would wipe out every repeating row the user had
+  // added instead of just restoring content.
   const before = {
     fieldValues: { ...state.fieldValues },
     radioSelections: { ...state.radioSelections },

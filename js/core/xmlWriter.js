@@ -7,13 +7,15 @@
 // XMLSerializer — browser globals, not app-specific DOM rendering).
 
 import {
-  isTransparent,
   isAttribute,
-  isLeaf,
+  isTagless,
   isRepeatingContentContainer,
-  isChoiceOnlyContainer,
   joinPath,
   hasPathPrefix,
+  walkSchema,
+  instancePath,
+  instanceCount,
+  resolveOption,
   findSectionAncestry,
   sortInstanceKeys,
 } from './parser.js';
@@ -35,10 +37,6 @@ export function formatValue(value, schemaElement) {
 function hasDataUnder(pathPrefix, fieldValues) {
   const p = pathPrefix.toLowerCase();
   return Object.entries(fieldValues).some(([k, v]) => hasPathPrefix(k, p) && !isEmpty(v));
-}
-
-function pathsMatch(a, b) {
-  return a.toLowerCase() === b.toLowerCase();
 }
 
 // Namespace-aware element creation (§10 "Namespace-Aware Element Creation").
@@ -154,157 +152,106 @@ export function prettyPrintXml(xmlString) {
 
 /**
  * `path` is always the prefix to prepend to `schemaElement`'s OWN name — i.e. the
- * full path of schemaElement's parent, never schemaElement's own path. Every
- * extension of it MUST go through joinPath (§8) to avoid a leading-dot key.
+ * full path of schemaElement's parent, never schemaElement's own path. Shape
+ * dispatch and path building are parser.js's walkSchema; what is decided here
+ * is only which tags each shape emits.
  */
 export function buildNodes(parentEl, schemaElement, state, path = '') {
-  if (schemaElement.kind === 'RadioGroup') {
-    buildChoiceNodes(parentEl, schemaElement, state, path);
-    return;
-  }
+  _doc = parentEl.ownerDocument; // same document buildPacketXml set; lets a caller pass its own
+  walkSchema(schemaElement, path, writeVisitor, parentEl, state);
+}
 
-  if (isRepeatingContentContainer(schemaElement)) {
-    const entryWrapper = schemaElement.children.find((c) => !isAttribute(c));
-    const entryPath = joinPath(joinPath(path, schemaElement.elementName), entryWrapper.elementName);
-    const count = state.repeatingInstanceCounts[entryWrapper.elementName.toLowerCase()] ?? 0;
-    for (let i = 0; i < count; i++) {
-      const el = createElement(schemaElement.elementName); // outer container's name repeats, not the Entry wrapper's
-      for (const grandchild of entryWrapper.children) {
-        buildNodes(el, grandchild, state, `${entryPath}[${i}]`);
-      }
-      parentEl.appendChild(el);
-    }
-    return;
-  }
+/** Visitor args: `(parentEl, state)` — the element this node's tags go into. */
+const writeVisitor = {
+  radioGroup: writeChoice,
 
-  if (schemaElement.isRepeating && schemaElement.isGeneratedWrapper) {
-    // Same anonymous-repeating-<xs:sequence> idiom as isRepeatingContentContainer
-    // above, but this Entry wrapper is only ONE of several structural siblings
-    // under its parent, so that check's "parent's ONLY child" gate fails (e.g.
-    // AuthenticationHeader.xsd's Submission: a maxOccurs="3" sequence sitting
-    // next to a separate xs:choice for NoFinancialProduct/RefundProductCd).
-    // There's no "outer element's tag repeats" trick available here — the
-    // parent's own tag must appear exactly once — so instead each repetition's
-    // fields are appended directly to `parentEl` (the Entry wrapper never
-    // emits a tag of its own either way, same as above), one after another at
-    // successively `[i]`-indexed paths, in schema order.
-    const entryPath = joinPath(path, schemaElement.elementName);
-    const count = state.repeatingInstanceCounts[schemaElement.elementName.toLowerCase()] ?? 0;
+  repeating(element, path, parentEl, state) {
+    const count = instanceCount(state, path);
     for (let i = 0; i < count; i++) {
-      for (const grandchild of schemaElement.children) {
-        buildNodes(parentEl, grandchild, state, `${entryPath}[${i}]`);
+      const at = instancePath(path, i);
+      if (element.isGeneratedWrapper) {
+        // An anonymous repeating <xs:sequence> beside sibling content (e.g.
+        // AuthenticationHeader.xsd's Submission, next to an xs:choice): the
+        // wrapper has no tag and its parent's appears once, so each
+        // repetition's fields go straight into parentEl, one after another.
+        // (When it is its parent's ONLY child the parent's tag repeats
+        // instead — see container's isRepeatingContentContainer branch.)
+        writeChildren(parentEl, element, at, state);
+      } else {
+        // A REAL repeating element (e.g. HI's DependentInformation): its own
+        // tag is the repeating unit.
+        const el = createElement(element.elementName);
+        writeContainerBody(el, element, at, state);
+        parentEl.appendChild(el);
       }
     }
-    return;
-  }
+  },
 
-  if (schemaElement.isRepeating && !schemaElement.isGeneratedWrapper) {
-    // A REAL (non-synthetic) repeating element — e.g. HI's "DependentInformation"
-    // (maxOccurs=99, parser.js's _finishComplexType). Unlike the generated-Entry
-    // case above, this element keeps its own XML tag each repetition — there's
-    // no separate wrapper, the element itself is both the repeating unit and
-    // the field holder — and unlike isRepeatingContentContainer it's typically
-    // one of several structural siblings under its parent, not the parent's
-    // sole child, so the "outer tag repeats, Entry doesn't" trick doesn't apply
-    // here either: this element's OWN tag is what repeats.
-    const count = state.repeatingInstanceCounts[schemaElement.elementName.toLowerCase()] ?? 0;
-    const entryPath = joinPath(path, schemaElement.elementName);
-    for (let i = 0; i < count; i++) {
-      const el = createElement(schemaElement.elementName);
-      writeContainerBody(el, schemaElement, state, `${entryPath}[${i}]`);
-      parentEl.appendChild(el);
-    }
-    return;
-  }
+  attribute() {}, // written by the parent's writeContainerBody
 
-  if (isChoiceOnlyContainer(schemaElement)) {
-    // A named element whose entire content model is a bare xs:choice (e.g.
-    // EntityTypeChoice) never emits its own tag either — see isChoiceOnlyContainer
-    // in parser.js. Its name still becomes a path segment for the RadioGroup child.
-    const radioGroup = schemaElement.children.find((c) => !isAttribute(c));
-    buildChoiceNodes(parentEl, radioGroup, state, joinPath(path, schemaElement.elementName));
-    return;
-  }
-
-  if (isTransparent(schemaElement)) {
-    // generated wrappers with no special handling above (e.g. choice options)
-    for (const child of schemaElement.children) buildNodes(parentEl, child, state, path);
-    return;
-  }
-
-  if (isAttribute(schemaElement)) return; // written by the parent container below, never visited directly
-
-  const currentPath = joinPath(path, schemaElement.elementName);
-
-  if (isLeaf(schemaElement)) {
-    const value = state.fieldValues[currentPath.toLowerCase()];
+  leaf(element, path, parentEl, state) {
+    const value = state.fieldValues[path.toLowerCase()];
     // The X/blank-enum checkbox idiom (see formatValue above) has no valid
     // "false" text to fall back on, so unchecked always means "omit the
     // element" — same as any other empty optional field — never an empty
     // <Field/>. A real xsd:boolean Checkbox is unaffected: isEmpty(false) is
     // false, so it keeps writing an explicit true/false either way.
-    const isUncheckedXEnum = schemaElement.kind === 'Checkbox' && schemaElement.xsdDataType !== 'xs:boolean' && value !== true;
+    const isUncheckedXEnum = element.kind === 'Checkbox' && element.xsdDataType !== 'xs:boolean' && value !== true;
     const noValue = isUncheckedXEnum || isEmpty(value);
-    if (noValue && !schemaElement.isRequired) return; // omit optional empty
-    const el = createElement(schemaElement.elementName);
-    if (!noValue) el.textContent = formatValue(value, schemaElement);
+    if (noValue && !element.isRequired) return; // omit optional empty
+    const el = createElement(element.elementName);
+    if (!noValue) el.textContent = formatValue(value, element);
     parentEl.appendChild(el);
-    return;
-  }
+  },
 
-  // Container
-  const el = createElement(schemaElement.elementName);
-  writeContainerBody(el, schemaElement, state, currentPath);
-  if (el.children.length > 0 || el.attributes.length > 0 || schemaElement.isRequired) {
-    parentEl.appendChild(el);
-  }
+  container(element, path, parentEl, state) {
+    if (isRepeatingContentContainer(element)) {
+      // The anonymous-repeating-sequence idiom: the outer container's tag
+      // repeats once per entry, the Entry wrapper's never appears.
+      const entry = element.children.find((c) => !isAttribute(c));
+      const entryPath = joinPath(path, entry.elementName);
+      const count = instanceCount(state, entryPath);
+      for (let i = 0; i < count; i++) {
+        const el = createElement(element.elementName);
+        writeChildren(el, entry, instancePath(entryPath, i), state);
+        parentEl.appendChild(el);
+      }
+      return;
+    }
+
+    // A choice-only container (e.g. EntityTypeChoice) or a non-repeating
+    // generated wrapper emits no tag; its name is still a path segment.
+    if (isTagless(element)) return writeChildren(parentEl, element, path, state);
+
+    const el = createElement(element.elementName);
+    writeContainerBody(el, element, path, state);
+    if (el.children.length > 0 || el.attributes.length > 0 || element.isRequired) parentEl.appendChild(el);
+  },
+};
+
+function writeChildren(parentEl, schemaElement, path, state) {
+  for (const child of schemaElement.children) walkSchema(child, path, writeVisitor, parentEl, state);
 }
 
-/** Writes schemaElement's own attributes onto `el`, then its non-attribute
- *  children as child nodes — shared by the generic Container branch above and
- *  the real-repeating-element branch, which needs the exact same body once
- *  per `[i]`-indexed instance rather than once at an unindexed path. */
-function writeContainerBody(el, schemaElement, state, currentPath) {
+/** schemaElement's own attributes onto `el`, then its children into it. */
+function writeContainerBody(el, schemaElement, path, state) {
   for (const attr of schemaElement.children.filter(isAttribute)) {
-    const attrValue = state.fieldValues[joinPath(currentPath, attr.elementName).toLowerCase()];
+    const attrValue = state.fieldValues[joinPath(path, attr.elementName).toLowerCase()];
     if (!isEmpty(attrValue)) el.setAttribute(attr.elementName, formatValue(attrValue, attr));
   }
-  for (const child of schemaElement.children.filter((c) => !isAttribute(c))) {
-    buildNodes(el, child, state, currentPath);
-  }
+  writeChildren(el, schemaElement, path, state);
 }
 
-export function buildChoiceNodes(parentEl, choiceElement, state, path) {
-  const choicePath = joinPath(path, choiceElement.elementName);
+function writeChoice(choiceElement, choicePath, parentEl, state) {
   let selectedBranch = state.radioSelections[choicePath.toLowerCase()];
   if (!selectedBranch) {
-    // Fallback: find first option that has any data (backward compat — §22 invariant 17)
-    for (const option of choiceElement.children) {
-      const optionPath = joinPath(choicePath, option.elementName);
-      if (hasDataUnder(optionPath, state.fieldValues)) {
-        // Stored as the option's own STATIC elementPath, matching the format
-        // state.radioSelections values already use (set by formRenderer.js's
-        // setRadioSelection call) — never the runtime, index-bearing
-        // `optionPath` computed just above, which the comparison below would
-        // never match once an index is involved (this RadioGroup sitting
-        // inside a repeating instance).
-        selectedBranch = option.elementPath;
-        break;
-      }
-    }
+    // Fallback: first option that has any data (backward compat — §22
+    // invariant 17). Stored as the option's STATIC elementPath, like every
+    // radioSelections value — see resolveOption.
+    selectedBranch = choiceElement.children.find((o) => hasDataUnder(joinPath(choicePath, o.elementName), state.fieldValues))?.elementPath;
   }
-  if (!selectedBranch) return;
-  const selectedOption = choiceElement.children.find((c) => pathsMatch(c.elementPath, selectedBranch));
-  if (!selectedOption) return;
-  // The option wrapper emits no XML tag of its own (still transparent — see
-  // isTransparent), but its NAME still contributes a path segment for field
-  // value lookups, matching the SchemaElement tree's own elementPath (§8:
-  // "Synthetic segments ARE included in paths" explicitly lists OptionN as an
-  // example) — parser.js builds every leaf's elementPath through the option,
-  // so xmlReader/xmlWriter must key fieldValues the same way or values will
-  // never reach the rendered controls that get registered at elementPath.
-  const optionPath = joinPath(choicePath, selectedOption.elementName);
-  for (const child of selectedOption.children) {
-    buildNodes(parentEl, child, state, optionPath);
-  }
+  const { option } = resolveOption(choiceElement, choicePath, selectedBranch);
+  // The option wrapper emits no tag of its own, but its NAME is a path segment
+  // (§8, §22 invariant 29) — walking it as a tagless container does both.
+  if (option) walkSchema(option, choicePath, writeVisitor, parentEl, state);
 }

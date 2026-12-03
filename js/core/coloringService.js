@@ -59,7 +59,7 @@
 //     *engagement* — see `hasEnteredValue`. WPF treats `false` as no value at
 //     all and then needs per-call-site checkbox exceptions to compensate.
 
-import { joinPath, hasPathPrefix, isTransparent, isAttribute, isLeaf } from './parser.js';
+import { joinPath, hasPathPrefix, isAttribute, isLeafLike, walkSchema, instancePath, instanceCount, resolveOption } from './parser.js';
 import { totalDigitCount, fractionDigitCount } from './facets.js';
 
 /** The one "no value" test (false is a value: an unticked boolean checkbox). */
@@ -250,50 +250,14 @@ function isLeafComplete(ctx, element, path) {
   return !isEmpty(value) && isFieldValid(element, value);
 }
 
-/**
- * Instance counts are still keyed by the repeating node's BARE elementName,
- * not its runtime path — FormEngine's own storage convention. That is backlog
- * A.1 (two sibling lists of the same name under different parents share a
- * count) and is scheduled for Phase 7, where the same fix touches all the
- * modules that write the key. Reading it through one helper here is what makes
- * that a one-line change.
- */
-function instanceCount(ctx, element) {
-  return ctx.state.repeatingInstanceCounts[element.elementName.toLowerCase()] ?? 0;
-}
-
-/**
- * Transparent wrapper nodes (generated Entry/Option wrappers, a choice-only
- * container's RadioGroup child) still contribute a path segment (§22
- * invariants 24/29) but are never leaves themselves — a degenerately childless
- * one must not be misread as an empty leaf field.
- */
-function isLeafLike(element) {
-  return !isTransparent(element) && (isAttribute(element) || isLeaf(element));
-}
-
-/**
- * Resolves a RadioGroup's current selection to one of its option wrappers.
- *
- * `state.radioSelections[choicePath]` holds the option's own STATIC
- * `elementPath` as parsed (that's what formRenderer's setRadioSelection
- * stores), not an index-bearing runtime path, even when `choicePath` itself IS
- * index-bearing inside a repeating instance. Comparing against
- * `option.elementPath` directly — rather than reconstructing a candidate via
- * joinPath(choicePath, option.elementName), which looks right and silently
- * never matches once an index is involved — is what formRenderer's
- * showBranch/selectRadioGroupBranches and xmlWriter's buildChoiceNodes already
- * do.
- */
 function selectedOption(ctx, radioGroup, choicePath) {
   const selected = ctx.state.radioSelections[choicePath.toLowerCase()];
-  if (!selected) return { selected: null, option: null, optionPath: null };
-  const option = radioGroup.children.find((o) => o.elementPath.toLowerCase() === String(selected).toLowerCase()) ?? null;
-  return { selected, option, optionPath: option ? joinPath(choicePath, option.elementName) : null };
+  return { selected, ...resolveOption(radioGroup, choicePath, selected) };
 }
 
 // ---------------------------------------------------------------------------
-// The walk
+// The walk — shape dispatch is parser.js's walkSchema; each visitor below
+// answers one question per shape.
 // ---------------------------------------------------------------------------
 
 function setColor(ctx, path, color) {
@@ -305,26 +269,20 @@ function pushError(ctx, path, kind, message) {
   ctx.errors.push({ path, kind, message });
 }
 
+/** Colors and errors. Visitor args: `(active, ctx)`. A repeating node is
+ *  dispatched before the leaf/container split whatever its parent looks like
+ *  — an anonymous repeating sequence beside sibling content (e.g.
+ *  AuthenticationHeader.xsd's Submission) holds every value under `[i]`
+ *  paths, so walking it once un-indexed would read it as permanently empty. */
+const colorVisitor = {
+  radioGroup: walkRadioGroup,
+  repeating: walkRepeating,
+  leaf: walkLeaf,
+  container: walkContainer,
+};
+
 function walkNode(element, parentPath, active, ctx) {
-  if (element.kind === 'RadioGroup') return walkRadioGroup(element, parentPath, active, ctx);
-
-  const path = joinPath(parentPath, element.elementName);
-
-  // Checked before the leaf/container split and regardless of what the PARENT
-  // looks like — matching formRenderer's own per-child dispatch rule. Gating
-  // on the parent's shape instead (isRepeatingContentContainer) misses an
-  // anonymous repeating xs:sequence that sits ALONGSIDE sibling content, e.g.
-  // AuthenticationHeader.xsd's Submission: a maxOccurs="3" sequence next to a
-  // separate xs:choice. Walking such a wrapper once at an un-indexed path
-  // reads every field inside it as permanently empty, since every real value
-  // lives under an `[i]` path (see formRenderer's rewriteInstancePaths). This
-  // also covers a REAL, non-synthetic repeating element (kind
-  // 'GroupContainer', isGeneratedWrapper=false) like HI's
-  // DependentInformation, which needs no special handling either way.
-  if (element.isRepeating) return walkRepeating(element, path, active, ctx);
-
-  if (isLeafLike(element)) return walkLeaf(element, path, active, ctx);
-  return walkContainer(element, path, active, ctx);
+  return walkSchema(element, parentPath, colorVisitor, active, ctx);
 }
 
 function walkLeaf(element, path, active, ctx) {
@@ -344,8 +302,9 @@ function walkLeaf(element, path, active, ctx) {
   return setColor(ctx, path, computeColor(element, value, active));
 }
 
-function walkContainer(element, path, active, ctx) {
-  const thisActive = element.isRequired ? active : isActivated(ctx, element, path);
+/** `childrenActive` overrides the activation the children walk in — a
+ *  selected radio branch forces it (see walkRadioGroup). */
+function walkContainer(element, path, active, ctx, childrenActive = element.isRequired ? active : isActivated(ctx, element, path)) {
   const color = setColor(ctx, path, containerColor(ctx, element, path, active));
 
   // Always recurse for colors (every rendered control needs one), and let each
@@ -354,7 +313,7 @@ function walkContainer(element, path, active, ctx) {
   // container falls silent without a separate skip — while a deeper,
   // SELF-activated optional container inside it is still found and reported,
   // which is the one non-obvious rule of the reference's completeness walk.
-  for (const child of element.children) walkNode(child, path, thisActive, ctx);
+  for (const child of element.children) walkNode(child, path, childrenActive, ctx);
 
   return color;
 }
@@ -396,7 +355,7 @@ function containerColor(ctx, element, path, active) {
  * `path[i]`, then the node itself from the aggregate.
  */
 function walkRepeating(element, path, active, ctx) {
-  const count = instanceCount(ctx, element);
+  const count = instanceCount(ctx.state, path);
   const min = element.minOccurs ?? 0;
 
   // Too FEW entries is a completeness concern, so it's gated on activation
@@ -423,7 +382,7 @@ function walkRepeating(element, path, active, ctx) {
 
   const instanceColors = [];
   for (let i = 0; i < count; i++) {
-    const instancePath = `${path}[${i}]`;
+    const at = instancePath(path, i);
     // An instance exists only because the user clicked Add or an XML load
     // created it, so each one walks in an ACTIVE context: its required fields
     // are Red when empty and do report. (In the reference this is implicit —
@@ -432,7 +391,7 @@ function walkRepeating(element, path, active, ctx) {
     // therefore already activated. This codebase stores counts explicitly and
     // so can represent a blank added row, which must not be allowed to reach
     // the XML silently.)
-    instanceColors.push(isLeafLike(element) ? walkLeaf(element, instancePath, true, ctx) : walkContainer(element, instancePath, true, ctx));
+    instanceColors.push(isLeafLike(element) ? walkLeaf(element, at, true, ctx) : walkContainer(element, at, true, ctx));
   }
 
   // Aggregate: any Red → Red; all Green → Green; otherwise Yellow.
@@ -451,8 +410,7 @@ function walkRepeating(element, path, active, ctx) {
  * is the populated-branch count below, where two populated branches is itself
  * the error being reported.
  */
-function walkRadioGroup(element, parentPath, active, ctx) {
-  const choicePath = joinPath(parentPath, element.elementName);
+function walkRadioGroup(element, choicePath, active, ctx) {
   const { selected, option, optionPath } = selectedOption(ctx, element, choicePath);
 
   let color;
@@ -462,10 +420,10 @@ function walkRadioGroup(element, parentPath, active, ctx) {
     // Unselected reads like an empty leaf: Red if required AND active, else Yellow.
     color = element.isRequired && active ? 'Red' : 'Yellow';
   } else {
-    const complete = isBranchComplete(ctx, option, optionPath);
+    const complete = isBranchComplete(ctx, option, choicePath);
     if (element.isRequired || active) {
       color = complete ? 'Green' : 'Red';
-    } else if (complete && isBranchStrictlyComplete(ctx, option, optionPath)) {
+    } else if (complete && isBranchStrictlyComplete(ctx, option, choicePath)) {
       color = 'Green';
     } else {
       color = complete ? 'Yellow' : 'Red';
@@ -488,27 +446,19 @@ function walkRadioGroup(element, parentPath, active, ctx) {
     // paints a selected branch's required fields Red while Validate stays
     // silent about them and Save XML emits the incomplete branch without a
     // warning. One walk, one answer: both follow the coloring side.
-    walkBranch(ctx, option, optionPath);
+    //
+    // `option` is a transparent OptionN wrapper whose name is still a path
+    // segment (§22 invariant 29) — walking its children under the bare
+    // choicePath looks every field up at a key nothing is registered at.
+    walkSchema(option, choicePath, { ...colorVisitor, container: (o, p, a, c) => walkContainer(o, p, a, c, true) }, true, ctx);
   }
 
   return color;
 }
 
-/** The selected branch's own subtree, always in an active context (see the
- *  call site). `option` is a transparent OptionN wrapper whose name is still a
- *  path segment (§22 invariant 29) — recursing with the bare `choicePath`, as
- *  §16's own earlier pseudocode did, looks up every field inside the branch at
- *  a key nothing is ever registered at. */
-function walkBranch(ctx, option, optionPath) {
-  if (isLeafLike(option)) return walkLeaf(option, optionPath, true, ctx);
-  if (option.isRepeating) return walkRepeating(option, optionPath, true, ctx);
-  const color = setColor(ctx, optionPath, containerColor(ctx, option, optionPath, true));
-  for (const child of option.children) walkNode(child, optionPath, true, ctx);
-  return color;
-}
-
 // ---------------------------------------------------------------------------
-// Activation and completeness predicates
+// Activation and completeness predicates — each a walkSchema visitor over one
+// container's children, args `(ctx)`.
 // ---------------------------------------------------------------------------
 
 /**
@@ -524,32 +474,20 @@ function isActivated(ctx, element, path) {
   return element.children.some((c) => c.isRequired);
 }
 
+const anyValueVisitor = {
+  radioGroup(rg, choicePath, ctx) {
+    const { option } = selectedOption(ctx, rg, choicePath);
+    return !!option && walkSchema(option, choicePath, anyValueVisitor, ctx);
+  },
+  // An existing instance counts on its own, even blank: the row exists
+  // because somebody created it. See walkRepeating's instance comment.
+  repeating: (el, path, ctx) => instanceCount(ctx.state, path) > 0,
+  leaf: (el, path, ctx) => hasEnteredValueAt(ctx, path),
+  container: (el, path, ctx) => hasAnyDescendantValue(ctx, el, path),
+};
+
 function hasAnyDescendantValue(ctx, element, path) {
-  for (const child of element.children) {
-    const childPath = joinPath(path, child.elementName);
-
-    if (child.kind === 'RadioGroup') {
-      const { option, optionPath } = selectedOption(ctx, child, childPath);
-      if (!option) continue;
-      if (isLeafLike(option) ? hasEnteredValueAt(ctx, optionPath) : hasAnyDescendantValue(ctx, option, optionPath)) return true;
-      continue;
-    }
-
-    if (child.isRepeating) {
-      // An existing instance counts on its own, even blank: the row exists
-      // because somebody created it. See walkRepeating's instance comment.
-      if (instanceCount(ctx, child) > 0) return true;
-      continue;
-    }
-
-    if (isLeafLike(child)) {
-      if (hasEnteredValueAt(ctx, childPath)) return true;
-      continue;
-    }
-
-    if (hasAnyDescendantValue(ctx, child, childPath)) return true;
-  }
-  return false;
+  return element.children.some((c) => walkSchema(c, path, anyValueVisitor, ctx));
 }
 
 /** Prefix scan over the raw value map, for "does this radio branch hold data"
@@ -562,6 +500,22 @@ function hasEnteredDataUnder(ctx, pathPrefix) {
   return false;
 }
 
+/** Every instance of a repeating node passes `childrenComplete` and holds a
+ *  value (an existing row can't be entirely blank); zero instances never do. */
+function everyInstanceComplete(ctx, element, path, childrenComplete) {
+  const count = instanceCount(ctx.state, path);
+  if (count === 0) return false;
+  for (let i = 0; i < count; i++) {
+    const at = instancePath(path, i);
+    if (isLeafLike(element)) {
+      if (!isLeafComplete(ctx, element, at)) return false;
+    } else if (!childrenComplete(ctx, element, at) || !hasAnyDescendantValue(ctx, element, at)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Is everything this container REQUIRES present? Drives the Green/Red split
  * for an active required container.
@@ -570,68 +524,31 @@ function hasEnteredDataUnder(ctx, pathPrefix) {
  * already activated and left half-finished is effectively Red, and must keep
  * its parent off Green.
  */
+const requiredCompleteVisitor = {
+  radioGroup(rg, choicePath, ctx) {
+    const { option } = selectedOption(ctx, rg, choicePath);
+    if (!option) return !rg.isRequired;
+    return isBranchComplete(ctx, option, choicePath); // selected but unfinished blocks either way
+  },
+  repeating(el, path, ctx) {
+    if (el.isRequired) return everyInstanceComplete(ctx, el, path, allRequiredChildrenComplete);
+    const count = instanceCount(ctx.state, path);
+    for (let i = 0; i < count; i++) {
+      const at = instancePath(path, i);
+      // the row exists, so finish it
+      if (isLeafLike(el) ? !isLeafComplete(ctx, el, at) : !allRequiredChildrenComplete(ctx, el, at)) return false;
+    }
+    return true;
+  },
+  leaf: (el, path, ctx) => !el.isRequired || isLeafComplete(ctx, el, path), // an untouched optional field never blocks
+  container(el, path, ctx) {
+    if (!el.isRequired && !isActivated(ctx, el, path)) return true;
+    return allRequiredChildrenComplete(ctx, el, path);
+  },
+};
+
 function allRequiredChildrenComplete(ctx, element, path) {
-  for (const child of element.children) {
-    const childPath = joinPath(path, child.elementName);
-
-    if (!child.isRequired) {
-      if (isLeafLike(child)) continue; // an untouched optional field never blocks
-
-      if (child.kind === 'RadioGroup') {
-        const { option, optionPath } = selectedOption(ctx, child, childPath);
-        if (option && !isBranchComplete(ctx, option, optionPath)) return false; // selected but unfinished
-        continue;
-      }
-
-      if (child.isRepeating) {
-        const count = instanceCount(ctx, child);
-        for (let i = 0; i < count; i++) {
-          const instancePath = `${childPath}[${i}]`;
-          if (isLeafLike(child)) {
-            if (!isLeafComplete(ctx, child, instancePath)) return false; // the row exists, so finish it
-          } else if (!allRequiredChildrenComplete(ctx, child, instancePath)) {
-            return false;
-          }
-        }
-        continue;
-      }
-
-      if (isActivated(ctx, child, childPath) && !allRequiredChildrenComplete(ctx, child, childPath)) return false;
-      continue;
-    }
-
-    // --- required children ---
-
-    if (child.kind === 'RadioGroup') {
-      const { option, optionPath } = selectedOption(ctx, child, childPath);
-      if (!option || !isBranchComplete(ctx, option, optionPath)) return false;
-      continue;
-    }
-
-    if (child.isRepeating) {
-      const count = instanceCount(ctx, child);
-      if (count === 0) return false; // parity 1.3: a required list with no rows is not complete
-      for (let i = 0; i < count; i++) {
-        const instancePath = `${childPath}[${i}]`;
-        if (isLeafLike(child)) {
-          if (!isLeafComplete(ctx, child, instancePath)) return false;
-        } else {
-          if (!allRequiredChildrenComplete(ctx, child, instancePath)) return false;
-          if (!hasAnyDescendantValue(ctx, child, instancePath)) return false; // an existing row can't be entirely blank
-        }
-      }
-      continue;
-    }
-
-    if (isLeafLike(child)) {
-      if (!isLeafComplete(ctx, child, childPath)) return false;
-      continue;
-    }
-
-    if (!allRequiredChildrenComplete(ctx, child, childPath)) return false;
-  }
-
-  return true;
+  return element.children.every((c) => walkSchema(c, path, requiredCompleteVisitor, ctx));
 }
 
 /**
@@ -641,43 +558,19 @@ function allRequiredChildrenComplete(ctx, element, path) {
  * genuinely nothing left to fill in. A container with no children is never
  * strictly complete.
  */
+const strictlyCompleteVisitor = {
+  radioGroup(rg, choicePath, ctx) {
+    const { option } = selectedOption(ctx, rg, choicePath);
+    return !!option && isBranchStrictlyComplete(ctx, option, choicePath);
+  },
+  repeating: (el, path, ctx) => everyInstanceComplete(ctx, el, path, allChildrenComplete),
+  leaf: (el, path, ctx) => isLeafComplete(ctx, el, path),
+  container: (el, path, ctx) => allChildrenComplete(ctx, el, path) && hasAnyDescendantValue(ctx, el, path),
+};
+
 function allChildrenComplete(ctx, element, path) {
   if (!element.children || element.children.length === 0) return false;
-
-  for (const child of element.children) {
-    const childPath = joinPath(path, child.elementName);
-
-    if (child.kind === 'RadioGroup') {
-      const { option, optionPath } = selectedOption(ctx, child, childPath);
-      if (!option || !isBranchStrictlyComplete(ctx, option, optionPath)) return false;
-      continue;
-    }
-
-    if (child.isRepeating) {
-      const count = instanceCount(ctx, child);
-      if (count === 0) return false;
-      for (let i = 0; i < count; i++) {
-        const instancePath = `${childPath}[${i}]`;
-        if (isLeafLike(child)) {
-          if (!isLeafComplete(ctx, child, instancePath)) return false;
-        } else {
-          if (!allChildrenComplete(ctx, child, instancePath)) return false;
-          if (!hasAnyDescendantValue(ctx, child, instancePath)) return false;
-        }
-      }
-      continue;
-    }
-
-    if (isLeafLike(child)) {
-      if (!isLeafComplete(ctx, child, childPath)) return false;
-      continue;
-    }
-
-    if (!allChildrenComplete(ctx, child, childPath)) return false;
-    if (!hasAnyDescendantValue(ctx, child, childPath)) return false;
-  }
-
-  return true;
+  return element.children.every((c) => walkSchema(c, path, strictlyCompleteVisitor, ctx));
 }
 
 /**
@@ -686,34 +579,17 @@ function allChildrenComplete(ctx, element, path) {
  * branch of nothing but empty optional fields from turning a required radio
  * group Green the instant a button is clicked.
  */
-function isBranchComplete(ctx, option, optionPath) {
-  if (option.isRepeating) return repeatingBranchComplete(ctx, option, optionPath, allRequiredChildrenComplete);
-  if (isLeafLike(option)) return isLeafComplete(ctx, option, optionPath);
-  return allRequiredChildrenComplete(ctx, option, optionPath) && hasAnyDescendantValue(ctx, option, optionPath);
+function isBranchComplete(ctx, option, choicePath) {
+  return walkSchema(option, choicePath, {
+    ...strictlyCompleteVisitor,
+    repeating: (el, path, c) => everyInstanceComplete(c, el, path, allRequiredChildrenComplete),
+    container: (el, path, c) => allRequiredChildrenComplete(c, el, path) && hasAnyDescendantValue(c, el, path),
+  }, ctx);
 }
 
 /** isBranchComplete's strict counterpart — every field in the branch, not just
  *  the required ones. Only an OPTIONAL radio group in an inactive context asks
  *  for this much before it will read Green. */
-function isBranchStrictlyComplete(ctx, option, optionPath) {
-  if (option.isRepeating) return repeatingBranchComplete(ctx, option, optionPath, allChildrenComplete);
-  if (isLeafLike(option)) return isLeafComplete(ctx, option, optionPath);
-  return allChildrenComplete(ctx, option, optionPath) && hasAnyDescendantValue(ctx, option, optionPath);
-}
-
-/** A repeating branch's path is un-indexed at this point, so expand it: every
- *  instance must pass, and zero instances is never complete. */
-function repeatingBranchComplete(ctx, option, optionPath, childrenComplete) {
-  const count = instanceCount(ctx, option);
-  if (count === 0) return false;
-  for (let i = 0; i < count; i++) {
-    const instancePath = `${optionPath}[${i}]`;
-    if (isLeafLike(option)) {
-      if (!isLeafComplete(ctx, option, instancePath)) return false;
-    } else {
-      if (!childrenComplete(ctx, option, instancePath)) return false;
-      if (!hasAnyDescendantValue(ctx, option, instancePath)) return false;
-    }
-  }
-  return true;
+function isBranchStrictlyComplete(ctx, option, choicePath) {
+  return walkSchema(option, choicePath, strictlyCompleteVisitor, ctx);
 }

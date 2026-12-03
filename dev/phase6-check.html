@@ -195,7 +195,7 @@
         const before = formEngine.snapshotUnderPathPrefix(containerPath);
         const oldDirty = formEngine.isDirty;
 
-        formEngine.purgeValuesUnderPathPrefix(containerPath);
+        formEngine.purgeValuesUnderPathPrefix(containerPath, { keepCounts: true });
         formEngine.setDirty(true);
         undoService.recordAction(new ContainerClearAction({ instanceKey, containerPath, before, oldDirty, newDirty: true }));
 

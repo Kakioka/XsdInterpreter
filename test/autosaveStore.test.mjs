@@ -23,6 +23,7 @@ import {
   deleteSnapshot,
   deleteAllSnapshots,
   pruneSnapshots,
+  migrateLegacyCounts,
 } from '../js/core/autosaveStore.js';
 import { FormEngine, FormInstanceKey, keyOf } from '../js/core/formEngine.js';
 
@@ -136,4 +137,19 @@ test('with no IndexedDB, every persistence call resolves harmlessly instead of t
   assert.equal(await pruneSnapshots(), 0);
   await assert.doesNotReject(deleteSnapshot('k'));
   await assert.doesNotReject(deleteAllSnapshots());
+});
+
+test('migrateLegacyCounts re-keys pre-Phase-7 bare-name counts onto the paths their rows sit under', () => {
+  const state = {
+    fieldValues: { 'f.a.item[0].name': 'x', 'f.outer[1].item[2].name': 'y', 'f.other': 'z' },
+    radioSelections: { 'f.b.entry[0].choice': 'opt' },
+    repeatingInstanceCounts: { item: 2, entry: 1, 'f.already.keyed': 4 },
+  };
+  migrateLegacyCounts(state);
+  assert.deepEqual(state.repeatingInstanceCounts, {
+    'f.already.keyed': 4,
+    'f.a.item': 2,
+    'f.outer[1].item': 3, // never fewer rows than the highest index holding data
+    'f.b.entry': 1,
+  });
 });

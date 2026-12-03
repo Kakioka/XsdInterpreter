@@ -360,9 +360,9 @@
         );
 
         undoService.undo(ctx); // undo the second Add
-        check('Undoing the second Add removes instance [1]', formEngine.getRepeatingInstanceCount('PriorNameListEntry') === 1);
+        check('Undoing the second Add removes instance [1]', formEngine.getRepeatingInstanceCount('SampleEntityForm.PriorNameList.PriorNameListEntry') === 1);
         undoService.redo(ctx); // redo the second Add
-        check('Redo re-adds a blank instance [1]', formEngine.getRepeatingInstanceCount('PriorNameListEntry') === 2);
+        check('Redo re-adds a blank instance [1]', formEngine.getRepeatingInstanceCount('SampleEntityForm.PriorNameList.PriorNameListEntry') === 2);
 
         // Refill both instances the normal way, then test Remove's own undo.
         const rerenderedFormEl = stageEl.firstElementChild;
@@ -380,13 +380,13 @@
         check(
           'Removing instance [0] re-indexes the remaining one down to [0]',
           formEngine.getValue('SampleEntityForm.PriorNameList.PriorNameListEntry[0].FormerName') === 'Second Name' &&
-            formEngine.getRepeatingInstanceCount('PriorNameListEntry') === 1
+            formEngine.getRepeatingInstanceCount('SampleEntityForm.PriorNameList.PriorNameListEntry') === 1
         );
 
         undoService.undo(ctx);
         check(
           'Undoing the Remove restores BOTH instances at their original indices with original data',
-          formEngine.getRepeatingInstanceCount('PriorNameListEntry') === 2 &&
+          formEngine.getRepeatingInstanceCount('SampleEntityForm.PriorNameList.PriorNameListEntry') === 2 &&
             formEngine.getValue('SampleEntityForm.PriorNameList.PriorNameListEntry[0].FormerName') === 'First Name' &&
             formEngine.getValue('SampleEntityForm.PriorNameList.PriorNameListEntry[1].FormerName') === 'Second Name'
         );
@@ -401,7 +401,7 @@
         undoService.redo(ctx);
         check(
           'Redo removes instance [0] again, re-indexing back down to one',
-          formEngine.getRepeatingInstanceCount('PriorNameListEntry') === 1 &&
+          formEngine.getRepeatingInstanceCount('SampleEntityForm.PriorNameList.PriorNameListEntry') === 1 &&
             formEngine.getValue('SampleEntityForm.PriorNameList.PriorNameListEntry[0].FormerName') === 'Second Name'
         );
       }

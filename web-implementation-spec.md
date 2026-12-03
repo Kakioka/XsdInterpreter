@@ -97,7 +97,7 @@ All models are plain JavaScript objects. Use JSDoc comments for type documentati
 /**
  * @typedef {Object} FormState
  * @property {Object.<string, any>} fieldValues       — path → value (case-insensitive keys)
- * @property {Object.<string, number>} repeatingInstanceCounts — basePath → count
+ * @property {Object.<string, number>} repeatingInstanceCounts — repeating node's runtime path (outer `[i]` included) → count
  * @property {Object.<string, string|null>} radioSelections   — choicePath → selectedBranchPath
  * @property {boolean} isDirty
  * @property {UnmatchedXmlField[]} unmatchedFields   — XML elements found on read with no schema match
@@ -434,8 +434,8 @@ class FormEngine {
   setValueSilently(path, value) {}  // no event
   setAllValues(dict)      {}
 
-  getRepeatingInstanceCount(basePath) {}
-  setRepeatingInstanceCount(basePath, count) {}
+  getRepeatingInstanceCount(repeatPath) {}        // the repeating node's own runtime path, e.g. "F.Outer.OuterEntry[0].List.ListEntry"
+  setRepeatingInstanceCount(repeatPath, count) {}
 
   getRadioSelections()              {}
   setRadioSelections(dict)          {}
@@ -602,33 +602,22 @@ Of these, only `maxlength` on a text input stops typing. The rest drive the brow
 Every descendant control rendered underneath a repeating section is, by construction, rendered via recursion starting from that repeating `SchemaElement` node itself (the synthetic Entry wrapper — see §4, §10). That node's own `elementPath` (computed once, unindexed, at parse time — e.g. `"SampleEntityForm.PriorNameList.PriorNameListEntry"`) is therefore guaranteed to be an exact prefix of every `data-path`/`data-choice-path` value inside the instance being rendered. Rewriting is a straightforward prefix replacement — no pattern-guessing regex needed:
 
 ```js
-function rewriteInstancePaths(instanceRootEl, basePath, index) {
-  const indexedBase = basePath + '[' + index + ']';
-  const rewrite = (attrName) => {
-    instanceRootEl.querySelectorAll('[' + attrName + ']').forEach(el => {
-      const p = el.dataset[attrName === 'data-path' ? 'path' : 'choicePath'];
-      if (hasPathPrefix(p, basePath)) {  // §8
-        el.dataset[attrName === 'data-path' ? 'path' : 'choicePath'] = indexedBase + p.slice(basePath.length);
-      }
-    });
-  };
-  rewrite('data-path');
-  rewrite('data-choice-path');
-}
+// staticBase: schemaElement.elementPath of the repeating node (unindexed, parse-time)
+// runtimeBase: the repeating section's own current data-path — carries any
+//              outer instance's [i], since the outer instance rewrote it
+rewritePathPrefix(instanceDiv, staticBase, runtimeBase + '[' + index + ']');
 ```
 
-`basePath` is always `schemaElement.elementPath` of the repeating node being instantiated (the Entry wrapper), not a name guessed out of the path string.
-
-This must process parents before children in DOM order: if the newly-added instance itself contains a nested repeating section, that nested section's own `rewriteInstancePaths` call runs afterward and reads `data-path`/`data-choice-path` values that already carry the outer instance's `[i]` — so its `basePath` prefix check still matches.
+`rewritePathPrefix` renames every `data-path` / `data-choice-path` / `data-instance-path` / `data-container-path` under the old prefix (§8 `hasPathPrefix`). The old prefix is the **static** `elementPath`, because the instance's children were just rendered from the schema and carry static paths; the new prefix starts from the section's **runtime** path, so an instance added to a section nested inside an outer instance keeps the outer `[i]`. The section's runtime path is also its instance-count key and the `elementPathBase` its undo actions record.
 
 ### Inflation (Restore from FormState)
 
 When switching to a form that has stored state with repeating instances, inflate the DOM to match the stored counts before calling `restoreActiveForm`:
 
 ```
-for each (basePath, count) in storedState.repeatingInstanceCounts:
-  while currentDomInstanceCount(basePath) < count:
-    addInstance(basePath)
+for each rendered repeating section:
+  while its instance count < formEngine.getRepeatingInstanceCount(section's runtime data-path):
+    addInstance(section)
 ```
 
 This is a fixed-point loop (cap 20 passes) because adding outer instances may reveal inner repeating sections.
@@ -945,7 +934,7 @@ function buildNodes(parentEl, schemaElement, state, path = ''):
   if (isRepeatingContentContainer(schemaElement)):
     const entryWrapper = schemaElement.children.find(c => !isAttribute(c))
     const entryPath = joinPath(joinPath(path, schemaElement.elementName), entryWrapper.elementName)
-    const count = state.repeatingInstanceCounts[entryWrapper.elementName.toLowerCase()] ?? 0
+    const count = state.repeatingInstanceCounts[entryPath.toLowerCase()] ?? 0   // keyed by the repeating node's runtime path
     for i in 0..count-1:
       el = createElement(schemaElement.elementName)   // NOTE: outer container's name repeats, not the Entry wrapper's
       for each grandchild in entryWrapper.children:
@@ -1137,7 +1126,7 @@ function walkElement(xmlEl, schemaElement, path, state):
     const entryWrapper = schemaElement.children.find(c => !isAttribute(c))
     const instances = xmlEl.querySelectorAll(':scope > ' + schemaElement.elementName)
     const entryPath = joinPath(joinPath(path, schemaElement.elementName), entryWrapper.elementName)
-    state.repeatingInstanceCounts[entryWrapper.elementName.toLowerCase()] = instances.length
+    state.repeatingInstanceCounts[entryPath.toLowerCase()] = instances.length   // keyed by the repeating node's runtime path
     for (i, inst) of instances.entries():
       for each grandchild of entryWrapper.children:
         walkElement(inst, grandchild, entryPath + '[' + i + ']', state)

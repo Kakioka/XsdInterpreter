@@ -143,12 +143,14 @@ export class FormEngine extends EventTarget {
 
   // --- repeating instance counts -------------------------------------------
 
-  getRepeatingInstanceCount(basePath) {
-    return this._getOrCreateActiveState().repeatingInstanceCounts[basePath.toLowerCase()] ?? 0;
+  /** `repeatPath` is the repeating node's own runtime path, outer indices
+   *  included (`F.Outer.OuterEntry[0].List.ListEntry`) — backlog A.1. */
+  getRepeatingInstanceCount(repeatPath) {
+    return this._getOrCreateActiveState().repeatingInstanceCounts[repeatPath.toLowerCase()] ?? 0;
   }
 
-  setRepeatingInstanceCount(basePath, count) {
-    this._getOrCreateActiveState().repeatingInstanceCounts[basePath.toLowerCase()] = count;
+  setRepeatingInstanceCount(repeatPath, count) {
+    this._getOrCreateActiveState().repeatingInstanceCounts[repeatPath.toLowerCase()] = count;
   }
 
   // --- radio selections ------------------------------------------------------
@@ -169,7 +171,7 @@ export class FormEngine extends EventTarget {
   // --- purge (repeating-instance removal — §22 invariant 10, 15) -----------
 
   /**
-   * Read-only snapshot of fieldValues/radioSelections under `prefix` (exact
+   * Read-only snapshot of fieldValues/radioSelections/repeatingInstanceCounts under `prefix` (exact
    * match, or continuing with '.' or '['), for the ACTIVE form. Used by
    * undoService's RepeatingInstanceRemoveAction (§14) — snapshot BEFORE
    * purgeValuesUnderPathPrefix destroys the data (§22 invariant 15).
@@ -184,13 +186,20 @@ export class FormEngine extends EventTarget {
       }
       return out;
     };
-    return { fieldValues: pick(state.fieldValues), radioSelections: pick(state.radioSelections) };
+    return {
+      fieldValues: pick(state.fieldValues),
+      radioSelections: pick(state.radioSelections),
+      repeatingInstanceCounts: pick(state.repeatingInstanceCounts),
+    };
   }
 
-  purgeValuesUnderPathPrefix(prefix) {
+  /** `keepCounts`: "clear the content, keep the rows" (§18 Clear This
+   *  Section) — the rendered rows stay, so their counts must too. */
+  purgeValuesUnderPathPrefix(prefix, { keepCounts = false } = {}) {
     const state = this._getOrCreateActiveState();
     const p = prefix.toLowerCase();
-    for (const dict of [state.fieldValues, state.radioSelections, state.repeatingInstanceCounts]) {
+    const dicts = keepCounts ? [state.fieldValues, state.radioSelections] : [state.fieldValues, state.radioSelections, state.repeatingInstanceCounts];
+    for (const dict of dicts) {
       for (const key of Object.keys(dict)) {
         if (hasPathPrefix(key, p)) delete dict[key];
       }
@@ -198,21 +207,20 @@ export class FormEngine extends EventTarget {
   }
 
   /**
-   * Renames every fieldValues/radioSelections key under `oldPrefix` to the same
+   * Renames every fieldValues/radioSelections/repeatingInstanceCounts key under `oldPrefix` to the same
    * key under `newPrefix` instead. Needed when removing one repeating instance
    * shifts the remaining ones' indices down (e.g. instance [1] becomes [0]) —
    * the spec requires this re-indexing (§7 Inflation, WALKTHROUGH.md's "Remove
    * invariant") without spelling out a mechanism; this is that mechanism.
-   * repeatingInstanceCounts is keyed by bare entry name, not a full path, so a
-   * nested repeating section's own count is unaffected by renumbering its
-   * enclosing instance and is deliberately not touched here.
+   * A repeating section nested in the renumbered instance has its count keyed
+   * under it, so the count moves with it.
    */
   renamePathPrefix(oldPrefix, newPrefix) {
     const state = this._getOrCreateActiveState();
     const oldP = oldPrefix.toLowerCase();
     const newP = newPrefix.toLowerCase();
     if (oldP === newP) return;
-    for (const dict of [state.fieldValues, state.radioSelections]) {
+    for (const dict of [state.fieldValues, state.radioSelections, state.repeatingInstanceCounts]) {
       for (const key of Object.keys(dict)) {
         if (hasPathPrefix(key, oldP)) {
           const renamed = newP + key.slice(oldP.length);

@@ -125,6 +125,28 @@ export function buildSnapshot({ schemaKey, packetName, instanceKeys, formStates 
   };
 }
 
+/**
+ * Snapshots saved before Phase 7 key repeatingInstanceCounts by bare entry
+ * name; counts are now keyed by the repeating node's path (backlog A.1), which
+ * always contains a '.' (the form name comes first). Re-keys each legacy count
+ * onto every path its instances' values sit under, in place. A row that held
+ * nothing can't be located and is dropped — no data goes with it.
+ */
+export function migrateLegacyCounts(state) {
+  const counts = state.repeatingInstanceCounts || {};
+  const keys = [...Object.keys(state.fieldValues || {}), ...Object.keys(state.radioSelections || {})];
+  for (const [name, count] of Object.entries(counts)) {
+    if (name.includes('.')) continue;
+    delete counts[name];
+    const pattern = new RegExp(`^(.*\\.${name.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')})\\[(\\d+)\\]`);
+    for (const key of keys) {
+      const match = key.match(pattern);
+      if (match) counts[match[1]] = Math.max(counts[match[1]] ?? count, Number(match[2]) + 1);
+    }
+  }
+  return state;
+}
+
 /** True when a snapshot holds anything worth offering to restore. */
 export function snapshotHasWork(snapshot) {
   if (!snapshot?.formStates) return false;

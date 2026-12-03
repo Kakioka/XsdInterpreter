@@ -3,8 +3,8 @@
 // Ported from dev/phase2-check.html. The round-trip assertion (read the
 // fixture, write it back, re-read, diff every FormState) is the single most
 // load-bearing check in the project: it is what catches a change to one of the
-// six parallel shape-dispatch sites (CLAUDE.md, "The six-way parallel
-// structure") that silently works in one direction only.
+// shape visitors over parser.js walkSchema (CLAUDE.md, "Shape dispatch:
+// walkSchema") that silently works in one direction only.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -72,10 +72,10 @@ test('SampleEntityForm: radio selections store static option paths, unselected b
   assert.equal(radio(entity, `${choicePath}.EntityTypeChoiceChoiceOption1.IdTypeChoice.IdTypeChoiceChoice`), undefined);
 });
 
-test('SampleEntityForm: repeating instances index with [i] and count by bare entry name', () => {
+test('SampleEntityForm: repeating instances index with [i] and count by the repeating node path (backlog A.1)', () => {
   const entity = read1.get('SampleEntityForm');
   assert.equal(field(entity, 'SampleEntityForm.RegisteredAddress.addressKind'), 'Physical');
-  assert.equal(entity.repeatingInstanceCounts['priornamelistentry'], 2);
+  assert.equal(entity.repeatingInstanceCounts['sampleentityform.priornamelist.priornamelistentry'], 2);
   assert.equal(field(entity, 'SampleEntityForm.PriorNameList.PriorNameListEntry[0].FormerName'), 'Acme Sample Industries');
   assert.equal(field(entity, 'SampleEntityForm.PriorNameList.PriorNameListEntry[1].FormerName'), 'Acme Widgets LLC');
   assert.equal(field(entity, 'SampleEntityForm.PriorNameList.PriorNameListEntry[1].NameChangeReason'), undefined);
@@ -87,7 +87,7 @@ test('SampleFinancialForm: branch selection, repeats, nested group inlining', ()
   const financial = read1.get('SampleFinancialForm');
   const choicePath = 'SampleFinancialForm.PaymentMethodChoice.PaymentMethodChoiceChoice';
   assert.equal(radio(financial, choicePath), `${choicePath}.PaymentMethodChoiceChoiceOption1`);
-  assert.equal(financial.repeatingInstanceCounts['lineitemsentry'], 2);
+  assert.equal(financial.repeatingInstanceCounts['samplefinancialform.lineitems.lineitemsentry'], 2);
   assert.equal(field(financial, 'SampleFinancialForm.LineItems.LineItemsEntry[0].LineCategory'), 'A');
   assert.equal(field(financial, 'SampleFinancialForm.LineItems.LineItemsEntry[1].LineCategory'), undefined);
   assert.equal(field(financial, 'SampleFinancialForm.AuditModifiedBy'), 'manager1');
@@ -205,7 +205,7 @@ test('a repeating section writes the OUTER tag per instance, never the synthetic
       'sampleentityform.priornamelist.priornamelistentry[1].formername': 'Second',
     },
     {},
-    { priornamelistentry: 2 }
+    { 'sampleentityform.priornamelist.priornamelistentry': 2 }
   );
   const scratchDoc = document.implementation.createDocument(null, 'Scratch', null);
   buildNodes(scratchDoc.documentElement, entitySchema, state);

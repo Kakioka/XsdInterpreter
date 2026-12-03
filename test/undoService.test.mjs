@@ -198,18 +198,18 @@ test('RepeatingInstanceAddAction: undo drops the count and purges that instance\
   const key = new FormInstanceKey('F');
   const base = 'F.List.ListEntry';
   ctx.switchToForm(key);
-  ctx.formEngine.setRepeatingInstanceCount('ListEntry', 2);
+  ctx.formEngine.setRepeatingInstanceCount(base, 2);
   ctx.formEngine.setAllValues({ [`${base}[0].name`]: 'first', [`${base}[1].name`]: 'second' });
 
   service.recordAction(new RepeatingInstanceAddAction({ instanceKey: key, elementPathBase: base, addedIndex: 1, oldDirty: true, newDirty: true }));
 
   service.undo(ctx);
-  assert.equal(ctx.formEngine.getRepeatingInstanceCount('ListEntry'), 1);
+  assert.equal(ctx.formEngine.getRepeatingInstanceCount(base), 1);
   assert.equal(ctx.formEngine.getValue(`${base}[1].name`), undefined);
   assert.equal(ctx.formEngine.getValue(`${base}[0].name`), 'first');
 
   service.redo(ctx);
-  assert.equal(ctx.formEngine.getRepeatingInstanceCount('ListEntry'), 2);
+  assert.equal(ctx.formEngine.getRepeatingInstanceCount(base), 2);
   assert.equal(ctx.formEngine.getValue(`${base}[1].name`), undefined, 'a redone Add produces a BLANK instance');
 });
 
@@ -220,8 +220,10 @@ test('RepeatingInstanceRemoveAction: undo re-indexes the survivors back up and r
   const base = 'F.List.ListEntry';
   ctx.switchToForm(key);
 
-  // Post-removal state: instance [0] was removed and [1] shifted down into [0].
-  ctx.formEngine.setRepeatingInstanceCount('ListEntry', 1);
+  // Post-removal state: instance [0] was removed and [1] shifted down into [0],
+  // taking its nested list's count with it.
+  ctx.formEngine.setRepeatingInstanceCount(base, 1);
+  ctx.formEngine.setRepeatingInstanceCount(`${base}[0].Inner.InnerEntry`, 1);
   ctx.formEngine.setAllValues({ [`${base}[0].name`]: 'second' });
 
   service.recordAction(
@@ -231,19 +233,23 @@ test('RepeatingInstanceRemoveAction: undo re-indexes the survivors back up and r
       removedIndex: 0,
       fieldValueSnapshot: { [`${base}[0].name`.toLowerCase()]: 'first' },
       radioBranchSelections: {},
+      nestedCountSnapshot: { [`${base}[0].inner.innerentry`.toLowerCase()]: 3 },
       oldDirty: true,
       newDirty: true,
     })
   );
 
   service.undo(ctx);
-  assert.equal(ctx.formEngine.getRepeatingInstanceCount('ListEntry'), 2);
+  assert.equal(ctx.formEngine.getRepeatingInstanceCount(base), 2);
   assert.equal(ctx.formEngine.getValue(`${base}[0].name`), 'first');
   assert.equal(ctx.formEngine.getValue(`${base}[1].name`), 'second');
+  assert.equal(ctx.formEngine.getRepeatingInstanceCount(`${base}[0].Inner.InnerEntry`), 3, 'nested rows of the removed row come back');
+  assert.equal(ctx.formEngine.getRepeatingInstanceCount(`${base}[1].Inner.InnerEntry`), 1, 'nested rows of the survivor moved with it');
 
   service.redo(ctx);
-  assert.equal(ctx.formEngine.getRepeatingInstanceCount('ListEntry'), 1);
+  assert.equal(ctx.formEngine.getRepeatingInstanceCount(base), 1);
   assert.equal(ctx.formEngine.getValue(`${base}[0].name`), 'second');
+  assert.equal(ctx.formEngine.getRepeatingInstanceCount(`${base}[0].Inner.InnerEntry`), 1);
 });
 
 test('FillTestDataAction and ClearAllAction restore whole-form snapshots', () => {
@@ -305,9 +311,11 @@ test('ContainerFillAction / ContainerClearAction only touch state under their co
     oldDirty: true,
     newDirty: true,
   });
+  ctx.formEngine.setRepeatingInstanceCount('F.Addr.Lines.LinesEntry', 2);
   clear.redo(ctx);
   assert.equal(ctx.formEngine.getValue('f.addr.street'), undefined);
   assert.equal(ctx.formEngine.getValue('f.outside'), 'untouched');
+  assert.equal(ctx.formEngine.getRepeatingInstanceCount('F.Addr.Lines.LinesEntry'), 2, 'clear the content, keep the rows');
   clear.undo(ctx);
   assert.equal(ctx.formEngine.getValue('f.addr.street'), 'filled');
 });

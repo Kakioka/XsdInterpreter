@@ -109,6 +109,74 @@ export function isChoiceOnlyContainer(el) {
   return kids.length === 1 && kids[0].kind === 'RadioGroup';
 }
 
+/** A node that never becomes an XML tag of its own: its children's tags sit
+ *  directly in its parent's element. Its name is still a path segment. */
+export function isTagless(el) {
+  return isTransparent(el) || isChoiceOnlyContainer(el);
+}
+
+/** A field: an attribute or a childless element. Transparent wrappers are
+ *  never fields, even degenerately childless ones (§22 invariants 24/29). */
+export function isLeafLike(el) {
+  return !isTransparent(el) && (isAttribute(el) || isLeaf(el));
+}
+
+// ---------------------------------------------------------------------------
+// walkSchema — the one shape dispatch (backlog B.1)
+// ---------------------------------------------------------------------------
+
+/**
+ * Recognizes `element`'s shape, builds its own path from `parentPath`, and
+ * calls the matching visitor method with `(element, path, ...args)`:
+ *
+ *   radioGroup  a RadioGroup; `path` is its choice path
+ *   repeating   anything with isRepeating (synthetic Entry or real element),
+ *               at its own UN-indexed path — see instancePath
+ *   attribute   an attribute (falls back to `leaf` when absent)
+ *   leaf        a field
+ *   container   everything else, transparent wrappers included
+ *
+ * Visitors recurse themselves (walkSchema on each child, or on a selected
+ * option's children), so each keeps control of order, context and return
+ * value. What lives here, once, is which shape a node is and what its path
+ * is; the XML-only shapes (isTagless, isRepeatingContentContainer) are the
+ * writer's and reader's concern and stay there.
+ */
+export function walkSchema(element, parentPath, visitor, ...args) {
+  const path = joinPath(parentPath, element.elementName);
+  if (element.kind === 'RadioGroup') return visitor.radioGroup(element, path, ...args);
+  if (element.isRepeating) return visitor.repeating(element, path, ...args);
+  if (isAttribute(element)) return (visitor.attribute ?? visitor.leaf)(element, path, ...args);
+  if (isLeafLike(element)) return visitor.leaf(element, path, ...args);
+  return visitor.container(element, path, ...args);
+}
+
+export function instancePath(repeatPath, index) {
+  return `${repeatPath}[${index}]`;
+}
+
+/**
+ * Instances of the repeating node at `repeatPath` — its own runtime path,
+ * outer indices included (backlog A.1). Same key whether the node is a
+ * synthetic Entry or a real repeating element.
+ */
+export function instanceCount(state, repeatPath) {
+  return state.repeatingInstanceCounts[repeatPath.toLowerCase()] ?? 0;
+}
+
+/**
+ * The option a stored selection names, and the path its children sit under.
+ * `selected` is the option's STATIC elementPath (what formRenderer stores),
+ * even when `choicePath` carries `[i]` indices — so it is compared against
+ * option.elementPath, never against joinPath(choicePath, option.elementName).
+ */
+export function resolveOption(radioGroup, choicePath, selected) {
+  if (!selected) return { option: null, optionPath: null };
+  const target = String(selected).toLowerCase();
+  const option = radioGroup.children.find((o) => o.elementPath.toLowerCase() === target) ?? null;
+  return { option, optionPath: option ? joinPath(choicePath, option.elementName) : null };
+}
+
 // ---------------------------------------------------------------------------
 // Small DOM/string utilities local to this module
 // ---------------------------------------------------------------------------

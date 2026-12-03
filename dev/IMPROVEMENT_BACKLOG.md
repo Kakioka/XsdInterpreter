@@ -25,7 +25,10 @@ dependency.
 
 ## A. Don't inherit these
 
-### A.1 Repeating-instance counts are keyed by bare element name — collision risk
+### A.1 Repeating-instance counts are keyed by bare element name — collision risk — **DONE**
+
+> **Done** in Phase 7 of `dev/IMPLEMENTATION_ORDER.md`: keyed by the repeating node's runtime
+> path, outer indices included; old autosave snapshots are migrated on restore.
 
 `FormEngine.getRepeatingInstanceCount(basePath)` / `setRepeatingInstanceCount(basePath, count)`
 take a parameter *named* `basePath`, but **every caller passes `element.elementName`** — a bare,
@@ -131,7 +134,11 @@ Noted so nobody spends time on them:
 
 ## B. Architecture and maintainability
 
-### B.1 Collapse the five-way shape dispatch into one visitor
+### B.1 Collapse the five-way shape dispatch into one visitor — **DONE**
+
+> **Done** in Phase 7 of `dev/IMPLEMENTATION_ORDER.md`: `parser.js` `walkSchema`, with coloring,
+> writer, reader and test-data fill as visitors. The renderer keeps its own `kind` switch; see
+> that phase's decisions for why.
 
 **The highest-value structural change available.** Documented in `CLAUDE.md` as the main
 maintenance hazard: `parser.js`, `formRenderer.js`, `xmlWriter.js`, `xmlReader.js` and

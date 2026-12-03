@@ -4,15 +4,12 @@
 // RegexSampleGenerator for pattern-constrained fields. Implemented in
 // IMPLEMENTATION_PLAN.md Phase 6.2.
 //
-// Pure logic, no DOM dependencies. Reuses the same shared predicates
-// (joinPath, isTransparent, isAttribute, isLeaf, isRepeatingContentContainer)
-// from parser.js, and the same recursive-dispatch shape, as
-// coloringService.js/validation.js's validateSchema/xmlWriter/xmlReader — the
-// filler has to agree with all of them on what the schema means and what a
-// field's own path is, or generated values would land under keys nothing else
-// ever reads.
+// Pure logic, no DOM dependencies. Walks the schema with parser.js's
+// walkSchema, like coloringService/xmlWriter/xmlReader — the filler has to
+// agree with all of them on what the schema means and what a field's own path
+// is, or generated values would land under keys nothing else ever reads.
 
-import { joinPath, isTransparent, isAttribute, isLeaf, isRepeatingContentContainer } from './parser.js';
+import { walkSchema, instancePath, resolveOption } from './parser.js';
 import { inputConstraints } from './facets.js';
 
 // ---------------------------------------------------------------------------
@@ -256,119 +253,54 @@ function fillLeaf(element, path, values, options) {
  *  required fields still need values for a clean validation. Only when there
  *  is NO existing selection does `requiredOnly` skip an optional group
  *  entirely, rather than forcing a pick nothing actually requires. */
-function fillRadioGroup(element, path, values, radioSelections, neededCounts, options) {
-  const choicePath = joinPath(path, element.elementName);
+function fillRadioGroup(element, choicePath, out, options) {
   const existing = options.radioSelections?.[choicePath.toLowerCase()];
   const filter = getEffectiveFilter(options);
   if (!existing && filter && !element.isRequired) return;
 
-  const firstOption = element.children[0];
-  if (!firstOption) return;
-
-  let targetOption;
+  let targetOption = element.children[0];
+  if (!targetOption) return;
   if (existing) {
-    // `existing` is the option's own STATIC elementPath (the format
-    // formRenderer.js's setRadioSelection call uses — see its comment), not a
-    // runtime index-bearing path, even though `choicePath` itself IS
-    // index-bearing whenever this RadioGroup sits inside a repeating
-    // instance. Compare against `o.elementPath` directly, matching
-    // coloringService.js/validation.js's own fix for the same mismatch.
-    targetOption = element.children.find((o) => o.elementPath.toLowerCase() === String(existing).toLowerCase());
+    targetOption = resolveOption(element, choicePath, existing).option;
     if (!targetOption) return; // stale/unresolvable selection — defensive, not expected in practice
   } else {
-    targetOption = firstOption;
-    radioSelections[choicePath.toLowerCase()] = targetOption.elementPath;
+    out.radioSelections[choicePath.toLowerCase()] = targetOption.elementPath;
   }
 
-  // §22 invariant 29: the option wrapper emits no XML tag but its NAME still
-  // contributes a path segment to its children's field keys — recursing with
-  // bare `choicePath` here (instead of joinPath(choicePath, targetOption.elementName))
-  // was exactly the earlier-draft bug invariant 29 calls out, and would
-  // silently strand every generated value under the selected branch at a key
-  // nothing registered ever reads.
-  const optionPath = joinPath(choicePath, targetOption.elementName);
-  for (const child of targetOption.children) walkElement(child, optionPath, values, radioSelections, neededCounts, options);
-}
-
-/** Fills every EXISTING instance (per `options.instanceCounts`, keyed the same
- *  way FormEngine.repeatingInstanceCounts is — bare entry name, lowercased),
- *  plus enough additional ones to reach `entryWrapper.minOccurs` when the
- *  schema requires more than currently exist (§17 "required repeating
- *  sections" inflation — see fillRepeatingEntry's own comment). This module
- *  still never touches the DOM itself; it only reports the target count via
- *  `neededCounts` (keyed exactly like `options.instanceCounts`) for the
- *  caller to act on — inflating the actual rows is still an Add-button/DOM
- *  operation out of scope for a pure/no-DOM value generator. */
-function fillRepeatingContentContainer(element, path, values, radioSelections, neededCounts, options) {
-  const entryWrapper = element.children.find((c) => !isAttribute(c));
-  const outerPath = joinPath(path, element.elementName);
-
-  for (const attr of element.children.filter(isAttribute)) walkElement(attr, outerPath, values, radioSelections, neededCounts, options);
-
-  fillRepeatingEntry(entryWrapper, outerPath, values, radioSelections, neededCounts, options);
+  // The option wrapper's NAME is a path segment (§22 invariant 29) — walking
+  // it as a container under choicePath keeps it.
+  walkSchema(targetOption, choicePath, fillVisitor, out, options);
 }
 
 /**
- * A repeating, synthetic Entry wrapper's own fill — shared by
- * fillRepeatingContentContainer (when the wrapper is its parent's ONLY
- * structural child, e.g. PriorNameList → PriorNameListEntry) and
- * walkElement's own dispatch (when it's one of SEVERAL siblings under its
- * parent, e.g. AuthenticationHeader.xsd's Submission: a maxOccurs="3"
- * sequence sitting next to a separate xs:choice — see coloringService.js's
- * colorOfNode for the fuller explanation of why the parent-shape gate alone
- * is too narrow). Either way, `entryWrapper` is always the repeating node
- * itself and `parentPath` is ITS OWN parent's path.
- *
- * `entryWrapper.minOccurs` is the schema's actual floor on how many instances
- * must exist (coloringService.js's walk reports an occurrence error against
- * the same number) — filling only the instances that already happen to exist would
- * leave a "Fill All"/"Fill Required" pass unable to ever satisfy a required
- * repeating section on its own, forcing the user to click Add manually first.
- * Values are generated for the extra instances the same as existing ones;
- * `neededCounts` records the raised target so the caller can actually create
- * those rows before merging these values in.
+ * A repeating node (synthetic Entry wrapper or real repeating element) at its
+ * own un-indexed path. Fills every EXISTING instance (per
+ * `options.instanceCounts`, keyed like FormEngine.repeatingInstanceCounts — by
+ * that path), plus enough more to reach `element.minOccurs`: filling only the
+ * rows that happen to exist would leave Fill unable to ever satisfy a required
+ * repeating section on its own (§17 "required repeating sections"). This
+ * module never touches the DOM, so the raised target is only reported via
+ * `out.neededCounts` for the caller to create the rows.
  */
-function fillRepeatingEntry(entryWrapper, parentPath, values, radioSelections, neededCounts, options) {
-  const entryPath = joinPath(parentPath, entryWrapper.elementName);
-  const key = entryWrapper.elementName.toLowerCase();
+function fillRepeating(element, path, out, options) {
+  const key = path.toLowerCase();
   const existingCount = options.instanceCounts?.[key] ?? 0;
-  const count = Math.max(existingCount, entryWrapper.minOccurs || 0);
-  if (count > existingCount) neededCounts[key] = count;
-  for (let i = 0; i < count; i++) {
-    for (const child of entryWrapper.children) walkElement(child, `${entryPath}[${i}]`, values, radioSelections, neededCounts, options);
-  }
+  const count = Math.max(existingCount, element.minOccurs || 0);
+  if (count > existingCount) out.neededCounts[key] = count;
+  for (let i = 0; i < count; i++) fillChildren(element, instancePath(path, i), out, options);
 }
 
-function walkElement(element, path, values, radioSelections, neededCounts, options) {
-  if (element.kind === 'RadioGroup') return fillRadioGroup(element, path, values, radioSelections, neededCounts, options);
-  if (isRepeatingContentContainer(element)) return fillRepeatingContentContainer(element, path, values, radioSelections, neededCounts, options);
-  // Covers both the generated-Entry idiom and a REAL repeating element (e.g.
-  // HI's "DependentInformation") — fillRepeatingEntry only reads
-  // elementName/children/minOccurs and options.instanceCounts, unaffected either way.
-  if (element.isRepeating) return fillRepeatingEntry(element, path, values, radioSelections, neededCounts, options);
-
-  if (isTransparent(element)) {
-    for (const child of element.children) walkElement(child, path, values, radioSelections, neededCounts, options);
-    return;
-  }
-
-  if (isAttribute(element)) {
-    fillLeaf(element, joinPath(path, element.elementName), values, options);
-    return;
-  }
-
-  const currentPath = joinPath(path, element.elementName);
-
-  if (isLeaf(element)) {
-    fillLeaf(element, currentPath, values, options);
-    return;
-  }
-
-  // Container: attributes then structural children, same order as
-  // coloringService's walkContainer/buildNodes/walkContainerBody.
-  for (const attr of element.children.filter(isAttribute)) walkElement(attr, currentPath, values, radioSelections, neededCounts, options);
-  for (const child of element.children.filter((c) => !isAttribute(c))) walkElement(child, currentPath, values, radioSelections, neededCounts, options);
+function fillChildren(element, path, out, options) {
+  for (const child of element.children) walkSchema(child, path, fillVisitor, out, options);
 }
+
+/** Visitor args: `(out, options)`, `out` = { values, radioSelections, neededCounts }. */
+const fillVisitor = {
+  radioGroup: fillRadioGroup,
+  repeating: fillRepeating,
+  leaf: (element, path, out, options) => fillLeaf(element, path, out.values, options),
+  container: (element, path, out, options) => fillChildren(element, path, out, options),
+};
 
 /**
  * @param {object} element - a SchemaElement subtree to generate values for
@@ -379,7 +311,7 @@ function walkElement(element, path, values, radioSelections, neededCounts, optio
  *   when no explicit `filter` is given.
  * @param {(el:object)=>boolean} [options.filter] - overrides `requiredOnly` when given.
  * @param {Record<string, number>} [options.instanceCounts] - CURRENT
- *   repeatingInstanceCounts (bare entry name, lowercased) — the count each
+ *   repeatingInstanceCounts (repeating node's path, lowercased) — the count each
  *   repeating section is filled up to, RAISED to that section's own
  *   minOccurs when the schema requires more instances than currently exist
  *   (see fillRepeatingEntry) — none are created here, but the raised targets
@@ -403,9 +335,7 @@ function walkElement(element, path, values, radioSelections, neededCounts, optio
  *   can inflate the DOM/state to match before merging `values` in.
  */
 export function generateValues(element, options = {}) {
-  const values = {};
-  const radioSelections = {};
-  const instanceCounts = {};
-  walkElement(element, options.parentPath || '', values, radioSelections, instanceCounts, options);
-  return { values, radioSelections, instanceCounts };
+  const out = { values: {}, radioSelections: {}, neededCounts: {} };
+  walkSchema(element, options.parentPath || '', fillVisitor, out, options);
+  return { values: out.values, radioSelections: out.radioSelections, instanceCounts: out.neededCounts };
 }

@@ -171,13 +171,14 @@ test('snapshotUnderPathPrefix captures values under the prefix and nothing else'
     'f.name': 'keep',
   });
   engine.setRadioSelections({ 'f.addr.kindchoice': 'f.addr.kindchoice.option1', 'f.elsewhere': 'x' });
+  engine.setRepeatingInstanceCount('F.Addr.Lines.LinesEntry', 2);
+  engine.setRepeatingInstanceCount('F.Other.LinesEntry', 1);
 
   const snapshot = engine.snapshotUnderPathPrefix('F.Addr');
   assert.deepEqual(Object.keys(snapshot.fieldValues).sort(), ['f.addr.city', 'f.addr.street']);
   assert.deepEqual(Object.keys(snapshot.radioSelections), ['f.addr.kindchoice']);
-  // Deliberately NOT repeatingInstanceCounts — it is keyed by bare entry name,
-  // not by path, so it cannot be scoped to a prefix (see the method's comment).
-  assert.equal(snapshot.repeatingInstanceCounts, undefined);
+  // Counts are keyed by path (backlog A.1), so they scope like everything else.
+  assert.deepEqual(snapshot.repeatingInstanceCounts, { 'f.addr.lines.linesentry': 2 });
 });
 
 test('purgeValuesUnderPathPrefix deletes values, radios AND counts under the prefix', () => {
@@ -194,12 +195,25 @@ test('purgeValuesUnderPathPrefix deletes values, radios AND counts under the pre
   assert.deepEqual(Object.keys(state.repeatingInstanceCounts), []);
 });
 
-test('renamePathPrefix re-indexes a repeating instance down, leaving counts alone', () => {
+test('purgeValuesUnderPathPrefix with keepCounts clears the content but keeps the rows', () => {
+  const engine = new FormEngine();
+  engine.setActiveForm(new FormInstanceKey('F'));
+  engine.setAllValues({ 'f.sec.list.entry[0].name': 'a' });
+  engine.setRepeatingInstanceCount('F.Sec.List.Entry', 2);
+
+  engine.purgeValuesUnderPathPrefix('F.Sec', { keepCounts: true });
+  const state = engine.getFormState(new FormInstanceKey('F'));
+  assert.deepEqual(state.fieldValues, {});
+  assert.equal(engine.getRepeatingInstanceCount('F.Sec.List.Entry'), 2);
+});
+
+test('renamePathPrefix re-indexes a repeating instance down, moving nested counts with it', () => {
   const engine = new FormEngine();
   engine.setActiveForm(new FormInstanceKey('F'));
   engine.setAllValues({ 'f.list.entry[1].name': 'second', 'f.list.entry[1].reason': 'why', 'f.other': 'keep' });
   engine.setRadioSelections({ 'f.list.entry[1].kindchoice': 'opt' });
-  engine.setRepeatingInstanceCount('Entry', 2);
+  engine.setRepeatingInstanceCount('F.List.Entry', 2);
+  engine.setRepeatingInstanceCount('F.List.Entry[1].Inner.InnerEntry', 3);
 
   engine.renamePathPrefix('F.List.Entry[1]', 'F.List.Entry[0]');
   const state = engine.getFormState(new FormInstanceKey('F'));
@@ -208,8 +222,10 @@ test('renamePathPrefix re-indexes a repeating instance down, leaving counts alon
   assert.equal(state.fieldValues['f.list.entry[1].name'], undefined);
   assert.equal(state.radioSelections['f.list.entry[0].kindchoice'], 'opt');
   assert.equal(state.fieldValues['f.other'], 'keep');
-  // Counts are keyed by bare entry name, so renumbering an instance must not touch them.
-  assert.equal(state.repeatingInstanceCounts['entry'], 2);
+  // The list's own count isn't under the renamed instance; the nested one is.
+  assert.equal(state.repeatingInstanceCounts['f.list.entry'], 2);
+  assert.equal(state.repeatingInstanceCounts['f.list.entry[0].inner.innerentry'], 3);
+  assert.equal(state.repeatingInstanceCounts['f.list.entry[1].inner.innerentry'], undefined);
 });
 
 test('renamePathPrefix is a no-op when the prefixes match case-insensitively', () => {

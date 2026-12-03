@@ -29,7 +29,7 @@
 // insertInstanceKey, reading appState.manifest, so appState.instanceKeys stays
 // in manifest order across undo/redo (parity 3.2).
 
-import { insertInstanceKey, lastPathSegment } from './parser.js';
+import { insertInstanceKey, instancePath } from './parser.js';
 
 /** Replaces the whole form's state with a copy of `snapshot` (FillTestData
  *  undo/redo, ClearAll undo). Counts included — see app.js clearActiveForm. */
@@ -49,8 +49,8 @@ function restoreScopedState(formEngine, pathPrefix, snapshot) {
   formEngine.purgeValuesUnderPathPrefix(pathPrefix);
   formEngine.setAllValues(snapshot.fieldValues || {});
   formEngine.setRadioSelections(snapshot.radioSelections || {});
-  for (const [name, count] of Object.entries(snapshot.repeatingInstanceCounts || {})) {
-    formEngine.setRepeatingInstanceCount(name, count);
+  for (const [repeatPath, count] of Object.entries(snapshot.repeatingInstanceCounts || {})) {
+    formEngine.setRepeatingInstanceCount(repeatPath, count);
   }
 }
 
@@ -192,6 +192,8 @@ export class RadioBranchSwapAction {
   }
 }
 
+/** `elementPathBase` (both repeating actions) is the repeating node's RUNTIME
+ *  path, outer indices included — also its instance-count key (backlog A.1). */
 export class RepeatingInstanceAddAction {
   constructor({ instanceKey, elementPathBase, addedIndex, oldDirty, newDirty }) {
     this.type = 'RepeatingInstanceAdd';
@@ -199,27 +201,25 @@ export class RepeatingInstanceAddAction {
   }
   undo(ctx) {
     ctx.switchToForm(this.instanceKey, (formEngine) => {
-      const entryName = lastPathSegment(this.elementPathBase);
-      formEngine.purgeValuesUnderPathPrefix(`${this.elementPathBase}[${this.addedIndex}]`);
-      formEngine.setRepeatingInstanceCount(entryName, this.addedIndex);
+      formEngine.purgeValuesUnderPathPrefix(instancePath(this.elementPathBase, this.addedIndex));
+      formEngine.setRepeatingInstanceCount(this.elementPathBase, this.addedIndex);
       formEngine.setDirty(this.oldDirty);
     });
   }
   redo(ctx) {
     ctx.switchToForm(this.instanceKey, (formEngine) => {
-      const entryName = lastPathSegment(this.elementPathBase);
       // A fresh blank instance, same as a live "Add" click — any values a user
       // typed into it afterward were separately recorded as their own
       // FieldValueChangeActions and already got undone first (undo is LIFO),
       // so by the time this redo runs it's blank again; nothing to restore.
-      formEngine.setRepeatingInstanceCount(entryName, this.addedIndex + 1);
+      formEngine.setRepeatingInstanceCount(this.elementPathBase, this.addedIndex + 1);
       formEngine.setDirty(this.newDirty);
     });
   }
 }
 
 export class RepeatingInstanceRemoveAction {
-  constructor({ instanceKey, elementPathBase, removedIndex, fieldValueSnapshot, radioBranchSelections, oldDirty, newDirty }) {
+  constructor({ instanceKey, elementPathBase, removedIndex, fieldValueSnapshot, radioBranchSelections, nestedCountSnapshot, oldDirty, newDirty }) {
     this.type = 'RepeatingInstanceRemove';
     Object.assign(this, {
       instanceKey,
@@ -227,41 +227,36 @@ export class RepeatingInstanceRemoveAction {
       removedIndex,
       fieldValueSnapshot: fieldValueSnapshot || {},
       radioBranchSelections: radioBranchSelections || {},
+      // counts of repeating sections nested inside the removed instance
+      nestedCountSnapshot: nestedCountSnapshot || {},
       oldDirty,
       newDirty,
     });
-    // NOTE: no nestedRepeatingCounts snapshot/restore here — repeatingInstanceCounts
-    // is keyed by bare entry name, not by path (see formEngine.js's renamePathPrefix
-    // comment), so a repeating section nested INSIDE a repeating instance can't be
-    // scoped to "this particular removed instance" any more precisely than the live
-    // remove button already handles it. Not exercised by the sample schema (no
-    // repeating-within-repeating case exists there) — same accepted limitation.
   }
   undo(ctx) {
     ctx.switchToForm(this.instanceKey, (formEngine) => {
-      const entryName = lastPathSegment(this.elementPathBase);
-      const currentCount = formEngine.getRepeatingInstanceCount(entryName);
+      const currentCount = formEngine.getRepeatingInstanceCount(this.elementPathBase);
       // Shift every instance at/after removedIndex UP by one to free its slot
       // back up — descending order so an in-place rename never overwrites a
       // not-yet-moved instance (mirror image of formRenderer's reindexInstances).
       for (let i = currentCount - 1; i >= this.removedIndex; i--) {
-        formEngine.renamePathPrefix(`${this.elementPathBase}[${i}]`, `${this.elementPathBase}[${i + 1}]`);
+        formEngine.renamePathPrefix(instancePath(this.elementPathBase, i), instancePath(this.elementPathBase, i + 1));
       }
       formEngine.setAllValues(this.fieldValueSnapshot);
       formEngine.setRadioSelections(this.radioBranchSelections);
-      formEngine.setRepeatingInstanceCount(entryName, currentCount + 1);
+      for (const [repeatPath, count] of Object.entries(this.nestedCountSnapshot)) formEngine.setRepeatingInstanceCount(repeatPath, count);
+      formEngine.setRepeatingInstanceCount(this.elementPathBase, currentCount + 1);
       formEngine.setDirty(this.oldDirty);
     });
   }
   redo(ctx) {
     ctx.switchToForm(this.instanceKey, (formEngine) => {
-      const entryName = lastPathSegment(this.elementPathBase);
-      const currentCount = formEngine.getRepeatingInstanceCount(entryName);
-      formEngine.purgeValuesUnderPathPrefix(`${this.elementPathBase}[${this.removedIndex}]`);
+      const currentCount = formEngine.getRepeatingInstanceCount(this.elementPathBase);
+      formEngine.purgeValuesUnderPathPrefix(instancePath(this.elementPathBase, this.removedIndex));
       for (let i = this.removedIndex + 1; i < currentCount; i++) {
-        formEngine.renamePathPrefix(`${this.elementPathBase}[${i}]`, `${this.elementPathBase}[${i - 1}]`);
+        formEngine.renamePathPrefix(instancePath(this.elementPathBase, i), instancePath(this.elementPathBase, i - 1));
       }
-      formEngine.setRepeatingInstanceCount(entryName, currentCount - 1);
+      formEngine.setRepeatingInstanceCount(this.elementPathBase, currentCount - 1);
       formEngine.setDirty(this.newDirty);
     });
   }
@@ -341,7 +336,7 @@ export class ContainerClearAction {
   }
   redo(ctx) {
     ctx.switchToForm(this.instanceKey, (formEngine) => {
-      formEngine.purgeValuesUnderPathPrefix(this.containerPath);
+      formEngine.purgeValuesUnderPathPrefix(this.containerPath, { keepCounts: true });
       formEngine.setDirty(this.newDirty);
     });
   }

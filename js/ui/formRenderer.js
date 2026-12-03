@@ -11,14 +11,14 @@
 // rewriting has happened. Registering inline (as the spec literally shows)
 // would register every leaf under its UNINDEXED elementPath — since indices
 // only exist once a repeating instance is placed at a known position — and
-// then rewriteInstancePaths would silently strand those registrations under
+// then rewritePathPrefix would silently strand those registrations under
 // the wrong (stale) key with no re-registration step described anywhere.
 // Centralizing registration after rewriting avoids that entirely.
 
 import * as controlFactory from './controlFactory.js';
 import * as coloring from './coloring.js';
 import { validateField } from './validation.js';
-import { hasPathPrefix, lastPathSegment } from '../core/parser.js';
+import { hasPathPrefix, instancePath } from '../core/parser.js';
 import { FieldValueChangeAction, RadioBranchSwapAction, RepeatingInstanceAddAction, RepeatingInstanceRemoveAction } from '../core/undoService.js';
 
 // ---------------------------------------------------------------------------
@@ -117,12 +117,12 @@ function buildRepeatingSection(element, formEngine, depth, undoService) {
     registerControlsUnder(instanceDiv, formEngine);
     wireRemoveButton(removeBtn, element, formEngine, instancesContainer, instanceDiv, undoService);
     const addedIndex = instancesContainer.children.length - 1;
-    formEngine.setRepeatingInstanceCount(element.elementName, instancesContainer.children.length);
+    formEngine.setRepeatingInstanceCount(wrapper.dataset.path, instancesContainer.children.length);
     const oldDirty = formEngine.isDirty;
     formEngine.setDirty(true);
     undoService?.recordAction(new RepeatingInstanceAddAction({
       instanceKey: formEngine.activeInstanceKey,
-      elementPathBase: element.elementPath,
+      elementPathBase: wrapper.dataset.path,
       addedIndex,
       oldDirty,
       newDirty: true,
@@ -143,6 +143,12 @@ function buildRepeatingSection(element, formEngine, depth, undoService) {
   return wrapper;
 }
 
+/** The section's RUNTIME path — its data-path, which carries outer instance
+ *  indices once an enclosing instance has rewritten it. Also its count key. */
+function sectionPath(instancesContainer) {
+  return instancesContainer.parentElement.dataset.path;
+}
+
 function appendRepeatingInstance(element, formEngine, instancesContainer, depth, undoService) {
   const index = instancesContainer.children.length;
   const instanceDiv = document.createElement('div');
@@ -159,8 +165,12 @@ function appendRepeatingInstance(element, formEngine, instancesContainer, depth,
   instanceDiv.appendChild(removeBtn);
 
   instancesContainer.appendChild(instanceDiv);
-  rewriteInstancePaths(instanceDiv, element.elementPath, index);
-  instanceDiv.dataset.instancePath = `${element.elementPath}[${index}]`;
+  // Freshly rendered children carry STATIC paths; map that prefix onto this
+  // instance's runtime path, so a section nested in an outer instance keeps
+  // the outer `[i]` too.
+  const runtimePath = instancePath(sectionPath(instancesContainer), index);
+  rewritePathPrefix(instanceDiv, element.elementPath, runtimePath);
+  instanceDiv.dataset.instancePath = runtimePath;
 
   return { instanceDiv, removeBtn };
 }
@@ -177,15 +187,16 @@ function wireRemoveButton(removeBtn, element, formEngine, instancesContainer, in
     formEngine.unregisterControlsUnderPath(instancePath);
     formEngine.purgeValuesUnderPathPrefix(instancePath);
     instanceDiv.remove();
-    reindexInstances(element, formEngine, instancesContainer);
-    formEngine.setRepeatingInstanceCount(element.elementName, instancesContainer.children.length);
+    reindexInstances(formEngine, instancesContainer);
+    formEngine.setRepeatingInstanceCount(sectionPath(instancesContainer), instancesContainer.children.length);
     formEngine.setDirty(true);
     undoService?.recordAction(new RepeatingInstanceRemoveAction({
       instanceKey: formEngine.activeInstanceKey,
-      elementPathBase: element.elementPath,
+      elementPathBase: sectionPath(instancesContainer),
       removedIndex,
       fieldValueSnapshot: snapshot.fieldValues,
       radioBranchSelections: snapshot.radioSelections,
+      nestedCountSnapshot: snapshot.repeatingInstanceCounts,
       oldDirty,
       newDirty: true,
     }));
@@ -195,10 +206,10 @@ function wireRemoveButton(removeBtn, element, formEngine, instancesContainer, in
 
 /** Renumbers remaining instances after a removal (instance [1] becomes [0], etc.),
  *  renaming both the DOM paths and the underlying FormEngine-stored values. */
-function reindexInstances(element, formEngine, instancesContainer) {
+function reindexInstances(formEngine, instancesContainer) {
   Array.from(instancesContainer.children).forEach((instanceDiv, newIndex) => {
     const oldPath = instanceDiv.dataset.instancePath;
-    const newPath = `${element.elementPath}[${newIndex}]`;
+    const newPath = instancePath(sectionPath(instancesContainer), newIndex);
     if (oldPath === newPath) return;
     rewritePathPrefix(instanceDiv, oldPath, newPath);
     formEngine.renamePathPrefix(oldPath, newPath);
@@ -211,10 +222,9 @@ function reindexInstances(element, formEngine, instancesContainer) {
 /**
  * Renames every data-path / data-choice-path / data-instance-path / data-
  * container-path value under `oldPrefix` (exact match, or continuing with `.`
- * or `[`) to the same suffix under `newPrefix`. `basePath` (in
- * rewriteInstancePaths below) is always schemaElement.elementPath of the
- * repeating node being instantiated — an exact prefix of everything inside it
- * by construction — never a name guessed out of the path string.
+ * or `[`) to the same suffix under `newPrefix`. For a new instance `oldPrefix`
+ * is the repeating node's static elementPath — an exact prefix of everything
+ * freshly rendered inside it by construction.
  *
  * data-container-path (§18 Context Menu) is deliberately included here — it's
  * the RUNTIME field-value path a container's scoped fill/clear operates on, so
@@ -239,10 +249,6 @@ function rewritePathPrefix(rootEl, oldPrefix, newPrefix) {
   rewriteAttr('data-container-path', 'containerPath');
 }
 
-function rewriteInstancePaths(instanceRootEl, basePath, index) {
-  rewritePathPrefix(instanceRootEl, basePath, `${basePath}[${index}]`);
-}
-
 /**
  * When switching to a form whose stored state has repeating instances, inflate
  * the DOM to match the stored counts before formEngine.restoreActiveForm() runs.
@@ -255,8 +261,7 @@ export function inflateRepeatingSections(formEl, formEngine) {
   while (changed && passes < 20) {
     changed = false;
     formEl.querySelectorAll('.repeating-section').forEach((sectionEl) => {
-      const entryName = lastPathSegment(sectionEl.dataset.path);
-      const targetCount = formEngine.getRepeatingInstanceCount(entryName);
+      const targetCount = formEngine.getRepeatingInstanceCount(sectionEl.dataset.path); // runtime path — see sectionPath
       const instancesContainer = sectionEl.querySelector('.repeating-instances');
       while (instancesContainer.children.length < targetCount) {
         sectionEl._appendInstanceForInflation();

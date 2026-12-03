@@ -78,15 +78,20 @@ folder of .xsd
 `js/ui/app.js` is the only orchestrator (holds `appState`; owns load/switch/save flows). Other
 `ui/` modules are wired from its `init()`. No framework; `FormEngine` is an `EventTarget`.
 
-### The five-way parallel structure (the main maintenance hazard)
+### Shape dispatch: `walkSchema` (formerly the five-way parallel structure)
 
-Structural shapes — transparent wrappers, repeating content containers, choice-only containers,
-radio groups — are dispatched on independently in **`parser.js` · `formRenderer.js` ·
-`xmlWriter.js` · `xmlReader.js` · `coloringService.js`**. Change how one shape is recognized or
-walked in one, mirror it in all five, or data silently disappears in one direction (renders and
-colors fine, never reaches the XML). Shared predicates and path helpers (`isTransparent`,
-`isAttribute`, `isLeaf`, `isRepeatingContentContainer`, `isChoiceOnlyContainer`, `joinPath`,
-`hasPathPrefix`, `lastPathSegment`) live in `js/core/parser.js` — add new ones there, not locally.
+`parser.js`'s `walkSchema(element, parentPath, visitor, ...args)` is the one place that decides a
+node's shape (radioGroup / repeating / attribute / leaf / container) and builds its path.
+`coloringService.js` (main walk and its completeness predicates), `xmlWriter.js`, `xmlReader.js`
+and `testDataFiller.js` are visitors over it. A new structural shape is recognized there, once.
+Still parallel, so still mirror them: the **XML-only** shapes (`isTagless`,
+`isRepeatingContentContainer`) in `xmlWriter.js` ↔ `xmlReader.js`'s visitors, and
+`formRenderer.js`, which keeps its own `kind` switch (it renders a childless GroupContainer as an
+empty fieldset, where `walkSchema` would call it a leaf). Shared predicates and path helpers
+(`isTransparent`, `isTagless`, `isLeafLike`, `isAttribute`, `isLeaf`,
+`isRepeatingContentContainer`, `isChoiceOnlyContainer`, `joinPath`, `hasPathPrefix`,
+`lastPathSegment`, `instancePath`, `instanceCount`, `resolveOption`) live in `js/core/parser.js` —
+add new ones there, not locally.
 `coloringService.analyzeForm` returns colors *and* completeness errors from one walk;
 `validateFieldValue` is the single facet switch.
 
@@ -97,6 +102,8 @@ colors fine, never reaches the XML). Shared predicates and path helpers (`isTran
 - Extend paths with `joinPath(prefix, name)` — never `path + '.' + name` (leading-dot key at a root).
 - `FormEngine` lowercases every key; use `keyOf(instanceKey)` for state-map lookups.
 - Only *inner* repeating sections index with `[i]`; repeatable **forms** are separate `FormState`s.
+- `repeatingInstanceCounts` is keyed by the repeating node's own **runtime** path, outer `[i]`
+  included (`instanceCount(state, path)`); in the UI that is the section's current `data-path`.
 
 ### Form identity, ordering, radio selections
 
