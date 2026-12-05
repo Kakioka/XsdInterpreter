@@ -41,6 +41,8 @@ returning null, so add support there rather than working around it in the module
 What is covered: flattener, parser, xmlReader/xmlWriter (including the full fixture round-trip),
 facets (pattern→maxLength derivation, the native input constraints `controlFactory` applies),
 pattern descriptions, field sizing, format guidance and labels (`test/fieldGuidance.test.mjs`),
+schema comparison and the .xlsx writer (`test/schemaDiff.test.mjs`; `test/helpers/zip.mjs` reads
+ZIPs back for it and for the packager suite),
 formEngine, coloringService, undoService, searchService, testDataFiller, exportProfile, instanceIdentity, navModel (the nav tree as data, manifest order, the `schemaVersion`/`sourceSchemaFile` manifest fields), packager (ZIP bytes
 parsed back out of the central directory), autosaveStore, settingsStore (preferences,
 `lastSchema`, the once-only storage-failure report), the theme token set (`test/themes.test.mjs`

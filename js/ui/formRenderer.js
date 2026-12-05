@@ -36,6 +36,30 @@ export function setFieldSizeOverrides(overrides, rootEl = document) {
   });
 }
 
+/** §27 "Changes since an older version": schemaDiff.diffFormFields' marks
+ *  (form → path → mark) and the version they compare against; null for none.
+ *  Applies to forms rendered from now on. */
+let changeMarks = null;
+let changeLabel = '';
+/** The marks of the form being rendered — set by renderForm at depth 0. */
+let formMarks = null;
+
+export function setChangeMarks(marks, label = '') {
+  changeMarks = marks;
+  changeLabel = label;
+}
+
+function appendChangeBadge(labelEl, element) {
+  const mark = formMarks?.get(element.elementPath.toLowerCase());
+  if (!mark) return;
+  const badge = document.createElement('span');
+  badge.className = 'change-badge';
+  badge.dataset.change = mark.change;
+  badge.textContent = mark.change === 'added' ? 'New' : 'Changed';
+  badge.title = [`${badge.textContent} since ${changeLabel}`, ...mark.details].join('\n');
+  labelEl.append(' ', badge);
+}
+
 // ---------------------------------------------------------------------------
 // Entry point / dispatch (§7)
 // ---------------------------------------------------------------------------
@@ -44,6 +68,7 @@ export function setFieldSizeOverrides(overrides, rootEl = document) {
  *  omitted entirely by callers that don't need undo recording (e.g. dev/*-check.html
  *  test harnesses), which is why every recording site below guards with `?.`. */
 export function renderForm(schemaElement, formEngine, depth = 0, undoService = null) {
+  if (depth === 0) formMarks = changeMarks?.get(schemaElement.elementName.toLowerCase()) ?? null;
   switch (schemaElement.kind) {
     case 'GroupContainer':
       return buildGroupContainer(schemaElement, formEngine, depth, undoService);
@@ -76,6 +101,7 @@ function buildGroupContainer(element, formEngine, depth, undoService) {
 
   const legend = document.createElement('legend');
   legend.textContent = element.resolvedLabel;
+  appendChangeBadge(legend, element);
   fieldset.appendChild(legend);
 
   for (const child of element.children) {
@@ -110,6 +136,7 @@ function buildRepeatingSection(element, formEngine, depth, undoService) {
 
   const heading = document.createElement('h4');
   heading.textContent = element.resolvedLabel;
+  appendChangeBadge(heading, element);
   wrapper.appendChild(heading);
 
   const instancesContainer = document.createElement('div');
@@ -299,6 +326,7 @@ function buildRadioGroup(element, formEngine, depth, undoService) {
   const header = document.createElement('label');
   header.classList.add('radio-group-header');
   header.textContent = element.resolvedLabel;
+  appendChangeBadge(header, element);
   wrapper.appendChild(header);
 
   const branches = element.children.map((option) => {
@@ -483,6 +511,7 @@ function buildLeafControl(element, formEngine, depth, undoService) {
     label.append(ln);
   }
   label.append(document.createTextNode(element.resolvedLabel));
+  appendChangeBadge(label, element);
   if (element.isRequired) label.classList.add('required');
 
   const colorBorder = document.createElement('div');

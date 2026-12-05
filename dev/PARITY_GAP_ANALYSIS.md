@@ -351,7 +351,9 @@ segmented WrapPanel is what makes wrap mode readable. `css/main.css` has no `.si
 The spec *references* `xmlEditor.fieldSizeOverrides` in §12 Settings Persistence but never
 defines sizing. **The spec must define the categories and their CSS widths first.**
 
-### 2.2 Schema diff / "Compare Schema Packages" (~2,100 LOC C# + 2 dialogs) — *spec gap*
+### 2.2 Schema diff / "Compare Schema Packages" (~2,100 LOC C# + 2 dialogs) — **DONE**
+
+*Phase 9: spec §27, `js/core/schemaDiff.js`, `js/core/xlsx.js`, `js/ui/schemaDiff.js`. Beyond WPF: real file and line per difference (backlog A.5). Different by design: no flattening (each file is cataloged on its own, so the two prefix tiers become one rule), no XLSX library (hand-written workbook), and "Export to Existing XLSX" became Copy Rows — a page cannot write back to a picked file.*
 
 A complete 9-phase pipeline, documented in `project-context.md` §19, absent from both the web
 app and the spec:

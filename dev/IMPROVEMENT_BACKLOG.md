@@ -110,7 +110,11 @@ no indication when the oldest entry falls off or any way to see what's on the st
 consider an undo-history list. Low effort, and the action classes already carry enough
 description to label entries.
 
-### A.5 Schema diff line numbers would come from the flattened document
+### A.5 Schema diff line numbers would come from the flattened document — **DONE**
+
+> **Done** in Phase 9 of `dev/IMPLEMENTATION_ORDER.md`: the diff catalogs each file on its own
+> instead of a flattened document, so every construct and every difference carries its real file
+> and line — down to the changed child or attribute (spec §27).
 
 WPF known limitation: diff output reports line numbers from the flattened doc, not the original
 `.xsd` files, which makes them useless for navigating to the source.
@@ -352,7 +356,9 @@ per form, with auto-expand on a search or validation jump, would help — note t
 must not unmount, or coloring's DOM index and `registerControlsUnder` break (use
 `hidden`/`display`, as the radio branches already do).
 
-### D.6 "New since schema version X" badges
+### D.6 "New since schema version X" badges — **DONE**
+
+*Phase 9 of `dev/IMPLEMENTATION_ORDER.md`: File → Show Changes Since… (spec §27). Compares the two versions' parsed form trees by elementPath rather than the construct diff, so a change to a shared type badges every field it reaches.*
 
 Once the schema diff engine exists (parity 2.2), it can be pointed at *two versions of the
 loaded schema* instead of two folders, and the result rendered inline as badges on changed

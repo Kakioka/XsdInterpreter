@@ -26,6 +26,10 @@
             <button id="switch-root-btn" type="button" disabled>Switch Root</button>
             <button id="schema-settings-btn" type="button" disabled>Schema Settings</button>
             <hr>
+            <button id="compare-schemas-btn" type="button">Compare Schema Versions</button>
+            <button id="show-changes-btn" type="button" disabled>Show Changes Since&hellip;</button>
+            <button id="clear-changes-btn" type="button" disabled>Clear Change Marks</button>
+            <hr>
             <button id="save-xml-btn" type="button" disabled>Save XML</button>
             <button id="load-xml-btn" type="button" disabled>Load XML</button>
             <hr>
@@ -144,6 +148,8 @@
     <dialog id="choose-root-dialog-overlay"></dialog>
     <!-- Per-schema settings — js/ui/schemaSettings.js -->
     <dialog id="schema-settings-overlay"></dialog>
+    <!-- §27 Compare schema versions — js/ui/schemaDiff.js -->
+    <dialog id="schema-diff-overlay"></dialog>
     <!-- B.3 error boundary — js/ui/errorBoundary.js -->
     <dialog id="error-boundary-overlay"></dialog>
     <!-- C.1 crash recovery prompt — js/ui/autosave.js -->

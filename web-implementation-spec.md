@@ -1492,6 +1492,11 @@ to keep in sync, so renumbering happens by construction.
       <div class="dropdown-content">
         <button id="load-schema-menu-btn">Load Schema Folder</button>
         <button id="switch-root-btn" disabled>Switch Root</button>
+        <button id="schema-settings-btn" disabled>Schema Settings</button>
+        <hr>
+        <button id="compare-schemas-btn">Compare Schema Versions</button>  <!-- §27 -->
+        <button id="show-changes-btn" disabled>Show Changes Since…</button>
+        <button id="clear-changes-btn" disabled>Clear Change Marks</button>
         <hr>
         <button id="save-xml-btn" disabled>Save XML</button>
         <button id="load-xml-btn">Load XML</button>
@@ -2258,6 +2263,8 @@ js/
     testDataFiller.js
     undoService.js
     packager.js
+    schemaDiff.js        — schema comparison (§27)
+    xlsx.js              — one-sheet .xlsx writer (§27)
   ui/
     app.js
     toolbar.js
@@ -2272,6 +2279,7 @@ js/
     theme.js
     dialogs.js
     debug.js
+    schemaDiff.js        — Compare Schema Versions, change marks (§27)
 themes/
   default.theme.json
   dark.theme.json
@@ -2321,3 +2329,125 @@ None of this blocks building the tool against the sample schema now — it's the
 ## 26. Accessibility (Deferred)
 
 Explicitly deferred to a later pass, by decision — not an oversight. Revisit once the core tool is working end-to-end. At minimum, expect to cover: ARIA roles/labels for the custom `.radio-group` widget (it isn't a native fieldset/radio DOM pattern with implicit semantics beyond the `<input type="radio">` itself), keyboard navigation and focus management for the repeating-section add/remove flow, focus handling when the validation panel or search panel opens/closes, and color-only R/G/Y completeness signaling (§9) needing a non-color-dependent cue (e.g. an icon or text label) for colorblind users and screen readers.
+
+---
+
+## 27. Schema Comparison
+
+Two features that compare versions of a schema set: a report of every change between two
+folders (the desktop app's "Compare Schema Packages"), and marks on the loaded form showing which
+fields are new or changed since an older version. Logic in `js/core/schemaDiff.js` and
+`js/core/xlsx.js`; UI in `js/ui/schemaDiff.js`.
+
+### Compare Schema Versions
+
+**File → Compare Schema Versions** opens a dialog: an *Old version* and a *New version* folder
+(each read with all its subfolders, as Load Schema Folder reads one), and an optional
+**subdirectory filter** — a checkbox plus a name prefix. Compare is enabled once both folders are
+chosen and, with the filter on, the prefix is non-empty. No schema needs to be loaded.
+
+**Catalog.** Each folder becomes a catalog of its named top-level components — global
+`xs:element`, `xs:complexType`, `xs:simpleType`, `xs:group`, `xs:attributeGroup` — keyed by kind
+and name. Files are read in path order; on a duplicate name the first declaration wins. Every
+component records the folder-relative path of the file that declares it and the line of its
+declaration in that file.
+
+The desktop app flattens each folder into one document first, which is why its line numbers
+point into the merged document. Here each file is cataloged on its own — every file is already in
+memory, so `xs:include`/`xs:import` need no resolving — and file and line are the real ones. A
+missing include target is therefore not an error in a comparison.
+
+**Subdirectory filter.** With a prefix, a file passes when it sits directly in the chosen folder,
+or when the name of the top-level subfolder holding it starts with the prefix (case-insensitive).
+Components from other files are left out of both catalogs. (The desktop app filters twice — which
+files to load as entry points, then which components to keep by source file; with no loading to
+limit, the second rule alone gives the same report.) A side with no file passing is an error.
+
+**Comparison** is per kind, by name:
+
+- A name in only one version is **added** or **removed**. Its file and line are those of the
+  version that has it.
+- A name in both is **modified** when any property differs. Properties compared: documentation;
+  an element's type, attributes and inline complex or simple type; a complex type's compositor,
+  base type (`complexContent`/`simpleContent` derivation), `mixed`, children, attributes and the
+  derivation body; a simple type's base and every facet (`pattern`, lengths, bounds, digits); an
+  attribute group's attributes.
+- **Children and attributes are matched by name**, so a rename reads as a removal plus an
+  addition. A nested compositor is a child named `(sequence)`, `(choice)` or `(all)`; a group
+  reference is a child named for the group; `xs:any` is `(any)`. A child present in both versions
+  is compared for type, `minOccurs`/`maxOccurs`, documentation, attributes, inline types — and
+  **position**: a changed index is a separate *moved* difference.
+- Enumeration values are compared as sets (each value added or removed); the same set in a
+  different order is one *reordered* difference.
+- A value that is absent and one that is empty are the same.
+- A changed `targetNamespace` is reported as a warning above the summary.
+
+Each difference carries the **line in the new file** of the declaration it concerns: the changed
+child's or attribute's own line, or, for one that was removed, the line of the declaration that
+held it.
+
+Entries are ordered additions, removals, modifications; then by file and by name,
+case-insensitive.
+
+**Report.** A read-only monospaced view:
+
+```
+Schema Diff: <old folder> → <new folder>
+Namespace: <new namespace, else old, else "(none)">
+⚠ <namespace warning, if any>
+N changes: a additions, r removals, m modifications
+
+─── ADDITIONS (a) ──────…
+[ComplexType] Common/efileTypes.xsd
+  Line 120: Added type 'AddressType'
+
+─── MODIFICATIONS (m) ──────…
+[ComplexType] Common/efileTypes.xsd — USAddressType
+  Line 88: [ComplexType/USAddressType/Structure/ZIPCode/MaxOccurs] Changed 'ZIPCode' MaxOccurs from '1' to '2'
+```
+
+The bracketed path names the construct and walks to the property, children by name, attributes
+as `@name`. Wording: "Added/Removed child element 'X' — X (type), optional, repeating", "Added
+attribute …", "Added/Removed enumeration value 'V'", "Changed type of 'X' from 'a' to 'b'",
+"Changed '<member>' <property> from 'a' to 'b'", "Moved 'X' from position 2 to position 3"
+(positions 1-based), "Reordered enumeration values: [a, b] → [b, a]". With no entries the report
+says "No differences found."
+
+**Spreadsheet export.** Under the report: *Version number* and *Sheet name* (defaulting to the
+new folder's name) inputs, then:
+
+- **Download XLSX** — a new workbook with one sheet. Columns `Change Number | Version Number |
+  Date | Schema | Line No | Action | Comments`; a header row in bold on light gray. One row per
+  added or removed construct and one per difference of a modified one. Change numbers are
+  `{year}.0.{n}`, numbered from 1; *Date* and *Comments* are left blank for the reviewer; *Action*
+  is the report's line (`[path] wording`). Sheet names follow Excel's rules (no `[]:*?/\`, at most
+  31 characters). Written by hand as a ZIP (`packager.js`), strings stored inline — no library.
+- **Copy Rows** — the same rows, tab-separated, to the clipboard, to paste under the headers of a
+  change log that is already open. This replaces the desktop app's "Export to Existing XLSX": a
+  page cannot write back to a file it was given, so appending would mean downloading a modified
+  copy for the user to swap in by hand.
+
+### Changes since an older version
+
+**File → Show Changes Since…** (enabled once a schema is loaded) asks for an older version's
+folder. Its root file is the one with the loaded root file's name, else the user picks among its
+root candidates (as at load). It is flattened and parsed (§3, §4) with the loaded root element;
+if it does not declare that element, the user is told and nothing changes.
+
+Every form in the manifest is parsed from both versions and the two trees compared **by
+elementPath** — the paths the form is rendered from, so a change to a shared type marks every
+field that uses it. A node is:
+
+- **New** when its path is absent from the older tree. Only the top of a new subtree is marked,
+  unless that node is transparent (§4 — never labeled), in which case its children carry the mark.
+  A form missing from the older version is marked once, at its root.
+- **Changed** when its type, required flag, occurrence bounds, enumeration values or facet rules
+  (patterns combined, the pattern-derived `maxLength` excluded) differ — or when children it had
+  are gone, since a removed field has nowhere else to be shown.
+
+The mark is a small badge after the label of the field, group, repeating section or choice:
+"New" filled, "Changed" outlined, in the theme's accent color. Its tooltip names the older version
+and lists what changed ("maxLength: 50 → 99", "New choices: NY", "Removed: Nickname"). The marks
+apply to every form as it is rendered; the current form is re-rendered at once. **File → Clear
+Change Marks** removes them. They are also cleared on every schema load and root switch. Nothing
+is persisted.

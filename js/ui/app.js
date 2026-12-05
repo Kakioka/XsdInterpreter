@@ -38,6 +38,7 @@ import * as debugUi from './debug.js';
 import * as packagingUi from './packaging.js';
 import * as schemaSettingsUi from './schemaSettings.js';
 import * as autosaveUi from './autosave.js';
+import * as schemaDiffUi from './schemaDiff.js';
 import { installErrorBoundary } from './errorBoundary.js';
 import { computeSchemaKey, migrateLegacyCounts } from '../core/autosaveStore.js';
 import { findInstanceIdAttribute, generateInstanceId } from '../core/instanceIdentity.js';
@@ -207,6 +208,7 @@ function activateRootElement(rootElementName) {
   const { instanceIdSource, fieldSizeOverrides } = loadSchemaSettings(appState.schemaSettingsKey);
   appState.schemaParser = new SchemaParser(flatDoc, rootElementName, instanceIdSource);
   formRenderer.setFieldSizeOverrides(fieldSizeOverrides);
+  schemaDiffUi.clearChangeMarks();
   appState.manifest = analyzePacket(flatDoc, rootElementName, { sourceFiles: appState.sourceFiles });
   rememberCurrentSchema();
 
@@ -938,6 +940,11 @@ function init() {
   debugUi.wireDebug({ appState });
   packagingUi.wirePackaging({ appState, buildPacketXml: buildCurrentPacketXml, withBusyOverlay, onPacketWritten: rememberWrittenDocument });
   schemaSettingsUi.wireSchemaSettings({ appState });
+  schemaDiffUi.wireSchemaDiff({
+    appState,
+    withBusyOverlay,
+    rerenderActiveForm: () => appState.currentInstanceKey && switchToForm(appState.currentInstanceKey),
+  });
   themeUi.wireTheme();
   toolbar.wireSplitter();
   toolbar.wireZoom();

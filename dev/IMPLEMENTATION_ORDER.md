@@ -490,15 +490,51 @@ uses a background image, and the Christmas theme is still absent.
 
 ---
 
-## Phase 9 — Schema diff
+## Phase 9 — Schema diff — **DONE**
 
-- **P 2.2** — the full diff pipeline. Needs the flattener's `_sourceFile` relative-path
-  annotation built first.
-- **B A.5** — carry `{sourceFile, line}` through flattening **from the start** of this phase, not
-  retrofitted afterward — it's the one WPF limitation worth fixing rather than inheriting, and
-  only cheap if designed in from day one.
-- **B D.6** — "new since schema version X" badges — point the diff engine at two versions of the
-  same loaded schema instead of two folders; nearly free once 2.2 exists.
+1. ~~Write the spec section~~ — §27 *Schema Comparison* (plus §13 toolbar, §23 files).
+2. ~~**P 2.2**~~ — the full diff pipeline: catalog, compare, text report, XLSX.
+3. ~~**B A.5**~~ — `{sourceFile, line}` on every construct and every difference.
+4. ~~**B D.6**~~ — "new / changed since" badges on the loaded form.
+
+**Where it landed:** `js/core/schemaDiff.js` (`elementLines`, `buildCatalog`, `passesPrefix`,
+`compareCatalogs`, `diffSchemaSets`, `describeDifference`, `formatDiffText`, `diffRows`,
+`diffFormFields`); `js/core/xlsx.js` (`buildXlsx`, `sanitizeSheetName`). UI: `js/ui/schemaDiff.js`
+(File → Compare Schema Versions dialog and report; File → Show Changes Since… / Clear Change
+Marks), `formRenderer.js` (`setChangeMarks`, a badge after the label), `app.js` (wiring; marks
+cleared on root activation), `index.html`, `css/main.css`. New suite `test/schemaDiff.test.mjs`;
+the packager suite's ZIP reader moved to `test/helpers/zip.mjs` so both use it.
+
+**Decisions taken** (by me, not yet reviewed by the user — the session was non-interactive):
+
+- **No flattening for the diff.** Every file is already in memory, so each is cataloged on its
+  own. That is what makes A.5 free — real file, real line — and it collapses WPF's two-tier
+  prefix filter into its second tier alone, which decides the result anyway. The flattener is
+  untouched; its existing `sourceFiles` map (Phase 5) still serves the manifest.
+- **Lines point into the new file**, down to the changed child or attribute; a removed child is
+  located at the declaration that held it. WPF gave a line only for global elements, and that
+  one in the merged document.
+- **The report and the spreadsheet share one wording.** WPF's exporter and formatter phrased the
+  same difference two ways (the exporter's positions were 0-based); both now use the report's.
+  WPF also called an attribute of a child a "child element"; fixed.
+- **XLSX is written by hand** (six XML parts through `packager.js`'s ZIP writer, inline strings)
+  — no SheetJS, per the no-dependency rule.
+- **"Export to Existing XLSX" became Copy Rows** (tab-separated to the clipboard). A page can't
+  write back to a picked file; appending would mean downloading a modified copy for the user to
+  swap in. Pasting under the log's headers gets the same rows into the same workbook. Easy to
+  revisit: reading a ZIP back is ~40 lines with `DecompressionStream`.
+- **The badges compare parsed form trees, not the construct diff.** The form is the *expanded*
+  tree: a change to one shared simple type reaches dozens of fields, which a per-construct diff
+  can't map onto. Comparing `SchemaElement` trees by `elementPath` gives exactly the fields on
+  screen. A removed field can't be badged, so its parent's tooltip names it.
+- **No documentation-only toggle.** WPF's comparer has `ignoreDocumentation`, but its dialog never
+  exposes it; documentation changes are reported, as there.
+
+**Not done:** no browser was available, so nothing in `js/ui/` was run — the dialog, report view,
+clipboard copy, XLSX download, badges and their CSS are unverified in a browser, and no harness
+covers them. The generated workbook is checked headlessly (parts well-formed, cells right) but
+was never opened in Excel. A missing `xs:include` target is silently fine in a comparison (spec
+§27), so a folder picked one level too deep just shows fewer constructs.
 
 ---
 
