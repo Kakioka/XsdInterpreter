@@ -94,7 +94,7 @@ test('isEmpty treats undefined, null and "" as empty and nothing else', () => {
 
 test('validateFieldValue is the single facet switch; isFieldValid is its verdict-only form', () => {
   const element = { validationRules: [{ kind: 'maxLength', value: '2' }] };
-  assert.deepEqual(validateFieldValue('abc', element), { valid: false, message: 'Max length: 2' });
+  assert.deepEqual(validateFieldValue('abc', element), { valid: false, message: 'Must be no more than 2 characters' });
   assert.deepEqual(validateFieldValue('ab', element), { valid: true });
   assert.equal(isFieldValid(element, 'abc'), false);
   assert.equal(isFieldValid(element, 'ab'), true);

@@ -336,7 +336,9 @@ highest-impact UX addition for real data entry.
 A real packet has dozens of forms. A filter box over the nav tree, once it's hierarchical
 (parity 3.2), is a few lines.
 
-### D.4 Richer format guidance
+### D.4 Richer format guidance — **DONE**
+
+*Phase 8 of `dev/IMPLEMENTATION_ORDER.md`: a hint line under the field, an `e.g.` placeholder for fixed-shape patterns, `inputmode="numeric"` for digit-only ones (spec §7 "Format guidance"). No `autocomplete` hints — choosing them would mean guessing meaning from element names.*
 
 Parity 2.3 brings back WPF's pattern→prose describer. The web can go further with the same
 parsed pattern: an example value ("e.g. `123-45-6789`"), an input mask or

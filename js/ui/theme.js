@@ -69,6 +69,13 @@ const BUILTIN_THEME_URLS = [
 
 const ACTIVE_THEME_KEY = 'xmlEditor.activeTheme';
 
+/** §12 "Background Images": theme key → [element id, the color it sits on]. */
+const IMAGE_AREAS = {
+  backgroundImage: ['form-area', 'var(--window-background)'],
+  toolbarBackgroundImage: ['toolbar', 'var(--panel-background)'],
+  sidebarBackgroundImage: ['sidebar', 'var(--panel-background)'],
+};
+
 export function getDefaultColors() {
   return { ...DEFAULT_COLORS };
 }
@@ -130,7 +137,46 @@ export function applyTheme(theme) {
     const t = i / 4;
     root.style.setProperty(`--depth-color-${i}`, interpolateColor(colors.panelBackground, colors.windowBackground, t));
   }
+  applyBackgroundImages(theme);
   if (theme?.name) saveThemePreference(theme.name);
+}
+
+/** Each area's image at its opacity: the area's own color is laid over the
+ *  image at (1 − opacity), so only the background fades, never the content. */
+function applyBackgroundImages(theme) {
+  for (const [key, [id, color]] of Object.entries(IMAGE_AREAS)) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const image = theme?.[key];
+    if (!image?.url) {
+      el.style.backgroundImage = '';
+      continue;
+    }
+    const veil = `color-mix(in srgb, ${color} ${Math.round((1 - (image.opacity ?? 1)) * 100)}%, transparent)`;
+    el.style.backgroundImage = `linear-gradient(${veil}, ${veil}), url("${image.url.replace(/["\\]/g, '\\$&')}")`;
+    el.style.backgroundSize = 'cover';
+    el.style.backgroundPosition = 'center';
+  }
+}
+
+/**
+ * Resolves each background image's `filePath` against the theme file's own
+ * URL into `image.url`. A theme picked with the file input has no URL, so
+ * only a full URL (`data:`, `https:`) works there; the names of images that
+ * could not be resolved are returned so the caller can say so.
+ */
+function resolveImages(theme, baseUrl) {
+  const unresolved = [];
+  for (const key of Object.keys(IMAGE_AREAS)) {
+    const image = theme[key];
+    if (!image) continue;
+    try {
+      image.url = new URL(image.filePath, baseUrl).href;
+    } catch {
+      unresolved.push(key);
+    }
+  }
+  return unresolved;
 }
 
 /** Loads and validates a theme object parsed from JSON (built-in fetch or a
@@ -142,6 +188,13 @@ function validateTheme(theme) {
   if (!theme.colors || typeof theme.colors !== 'object') throw new Error('Theme is missing a "colors" object');
   const missing = REQUIRED_TOKENS.filter((t) => !(t in theme.colors));
   if (missing.length > 0) throw new Error(`Theme is missing required color token(s): ${missing.join(', ')}`);
+  for (const key of Object.keys(IMAGE_AREAS)) {
+    const image = theme[key];
+    if (image == null) continue;
+    if (typeof image.filePath !== 'string' || !image.filePath) throw new Error(`"${key}" needs a "filePath"`);
+    const { opacity = 1 } = image;
+    if (typeof opacity !== 'number' || opacity < 0 || opacity > 1) throw new Error(`"${key}" opacity must be between 0.0 and 1.0`);
+  }
   return theme;
 }
 
@@ -151,7 +204,9 @@ export async function loadBuiltinThemes() {
     try {
       const res = await fetch(url);
       if (!res.ok) continue;
-      themes.push(validateTheme(await res.json()));
+      const theme = validateTheme(await res.json());
+      resolveImages(theme, url);
+      themes.push(theme);
     } catch (err) {
       console.error(`Failed to load built-in theme at ${url}:`, err);
     }
@@ -198,10 +253,15 @@ export async function wireTheme() {
       if (!file) return;
       try {
         const theme = validateTheme(JSON.parse(await file.text()));
+        const unresolved = resolveImages(theme);
         addOption(theme);
         select.value = theme.name;
         select.disabled = false;
         applyTheme(theme);
+        if (unresolved.length) {
+          showMessage('Theme loaded without some images',
+            `${file.name}: ${unresolved.join(', ')} must be a full URL (data: or https:) — a page can't open a file path next to a theme it was given.`);
+        }
       } catch (err) {
         showMessage('Could not load theme', `${file.name}: ${err.message}`);
       }

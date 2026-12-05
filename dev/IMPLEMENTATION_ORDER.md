@@ -427,18 +427,66 @@ covered only by `test/schemaWalk.test.mjs` on the core side.
 
 ---
 
-## Phase 8 — Spec amendments, then field sizing and pattern description
+## Phase 8 — Spec amendments, then field sizing and pattern description — **DONE**
 
 `web-implementation-spec.md` is authoritative, so the spec sections below must be written before
 any of this is "parity work" rather than invention — see Tier 4 in `PARITY_GAP_ANALYSIS.md`.
 
-1. Write the spec sections: field sizing categories + CSS widths, pattern-describer behavior,
-   date shorthand (if wanted), theme background images, label resolver chain.
-2. **P 2.1** — field sizing (5 categories, override JSON).
-3. **P 2.3** — pattern describer (known-pattern table first — pure data, reusable as-is).
-4. **P 1.10** — `ValidationRule.userFriendlyMessage` equivalent, alongside 2.3.
-5. **B D.4** — richer format guidance (example value, `inputmode`/`autocomplete` hints) — free
-   follow-on once the pattern describer exists.
+1. ~~Write the spec sections~~ — §4 *Labels*, §7 *Field Sizing* / *Format guidance* / *Date
+   shorthand — deferred*, §12 *Background Images*, §16 *Pattern Descriptions*, plus §2, §12
+   settings and §23.
+2. ~~**P 2.1**~~ — field sizing (5 categories, override JSON).
+3. ~~**P 2.3**~~ — pattern describer.
+4. ~~**P 1.10**~~ — `ValidationRule.userFriendlyMessage` equivalent, alongside 2.3.
+5. ~~**B D.4**~~ — richer format guidance.
+6. ~~**P 2.5**~~ label parity and ~~theme background images~~ (P 3.1), added by the user.
+
+**Where it landed:** `js/core/patternDescriber.js` (`describePattern`, `patternMessage`,
+`formatGuidance`); `facets.js` `fieldSizeCategory` / `parseFieldSizeOverrides` /
+`fieldSizeLookup`, and `inputConstraints` gained `inputMode` / `placeholder`;
+`coloringService.validateFieldValue` messages; `parser.humanizeLabel`. UI: `formRenderer.js`
+(`data-size`, `.field-hint`, `setFieldSizeOverrides`), `controlFactory.js`, `schemaSettings.js`
+(*Field widths* box), `app.js` (overrides applied on root activation), `theme.js`
+(`resolveImages` / `applyBackgroundImages`), `css/main.css`. New suite
+`test/fieldGuidance.test.mjs`; `dev/phase8-check.html` section H covers the widths box.
+
+**Decisions taken** (the first four by the user, 2026-12-04):
+
+- **Field width overrides are per-schema JSON in Schema Settings**, WPF's `field-sizes.json`
+  format, stored in the per-schema settings (so under "Store my data") rather than a global
+  `xmlEditor.fieldSizeOverrides` key. An invalid entry is refused with its reason; WPF ignores the
+  whole file silently.
+- **No known-pattern table.** WPF's two entries ("9 digits (e.g., SSN or EIN)", "PTIN format")
+  name one program's identifiers; the recognizers already say "Exactly 9 digits" and
+  "Format: P00000000".
+- **Format guidance shows as a hint line plus an example placeholder**, never a raw regex. Since
+  the describer now covers every pattern that parses (below), that means a hint under every
+  patterned text field — including the ~500 production fields whose base `TextType` pattern reads
+  "One or more visible ASCII characters, with single spaces allowed between them (not at the
+  start or end)".
+- **The describer parses instead of recognizing** (user request: cover all 81 sample patterns,
+  and patterns nobody has seen). WPF's chain of shape recognizers became an XSD-regex parser plus
+  an English renderer, so only a pattern that doesn't parse falls back to `Format: <regex>`. The
+  common shapes keep special wording: fixed formats, literal options, one class at several counts,
+  and the `(C S?)*C` "words separated by single spaces" idiom. `test/fieldGuidance.test.mjs`
+  sweeps every pattern in `sample-schemas/` (81, all described) and checks each example matches.
+- **Labels follow WPF's resolver**, whose documentation-first step is commented out — so names,
+  not documentation, are the label in both apps. Date shorthand is deferred (spec §7).
+- **The field sizing heuristic follows the C# source**, not the gap analysis's summary of it,
+  which had dropped the Small steps and the dropdown label.
+- **Examples are real matches.** A sample is drawn from the parse tree and tested against the
+  pattern; `Format: <sample>` is used only when every class draws as itself (`0`, `A`, `a`) —
+  WPF drew `[CPT]` and `[1-9]` as `X`, which hid what they allowed.
+- **Background image paths are URLs relative to the theme file**; a theme picked with the file
+  input needs a full (`data:`/`https:`) URL, and the user is told which images were skipped.
+  Opacity is done by laying the area's own color over the image, so content never fades.
+- **Messages are generated, not stored on the rule** — nothing in an XSD supplies a better one.
+
+**Not done:** no browser was available, so nothing in `js/ui/` was run — the sizing CSS, hint line,
+placeholder, Schema Settings box and background images are unverified in a browser, as is the
+harness change. Descriptions of long date-like patterns (`--((0[1-9])|(1[0-2]))`) are accurate
+but mechanical — the describer knows syntax, not that this is a month. No `autocomplete` hints (they'd mean guessing from element names). No bundled theme
+uses a background image, and the Christmas theme is still absent.
 
 ---
 

@@ -61,6 +61,7 @@
 
 import { joinPath, hasPathPrefix, isAttribute, isLeafLike, walkSchema, instancePath, instanceCount, resolveOption } from './parser.js';
 import { totalDigitCount, fractionDigitCount } from './facets.js';
+import { patternMessage } from './patternDescriber.js';
 
 /** The one "no value" test (false is a value: an unticked boolean checkbox). */
 export function isEmpty(value) {
@@ -82,17 +83,6 @@ export function isEmpty(value) {
 function hasEnteredValue(value) {
   return !isEmpty(value) && value !== false;
 }
-
-/**
- * Minimal stand-in for the spec's `patternDescriber.describe(rule.value)` —
- * no such describer exists yet (parity 2.3 builds it), so this gives every
- * pattern-format error a readable message rather than dumping a raw regex.
- */
-const patternDescriber = {
-  describe(pattern) {
-    return `Must match the required format (pattern: ${pattern})`;
-  },
-};
 
 /**
  * Sign of (value − bound) for a range facet, or NaN when the two can't be
@@ -131,6 +121,10 @@ function compareToBound(value, bound, element) {
  *    (§22 invariant 4), so it short-circuits unconditionally here; the walk
  *    below checks emptiness itself before ever calling in.
  *
+ * Messages are worded for the person filling the form (parity 1.10, WPF's
+ * ValidationRule.UserFriendlyMessage); a failed pattern is described in words
+ * by patternDescriber.js where it can be.
+ *
  * Range facets compare through `compareToBound`, not a bare `Number()`: on a
  * date field `Number('2024-01-01')` is NaN, every comparison against NaN is
  * false, and a min/maxInclusive on an xs:date used to pass silently.
@@ -141,22 +135,22 @@ export function validateFieldValue(value, element) {
   for (const rule of element.validationRules || []) {
     switch (rule.kind) {
       case 'length':
-        if (text.length !== Number(rule.value)) return { valid: false, message: `Exact length: ${rule.value}` };
+        if (text.length !== Number(rule.value)) return { valid: false, message: `Must be exactly ${rule.value} characters` };
         break;
       case 'minLength':
-        if (text.length < Number(rule.value)) return { valid: false, message: `Min length: ${rule.value}` };
+        if (text.length < Number(rule.value)) return { valid: false, message: `Must be at least ${rule.value} characters` };
         break;
       case 'maxLength':
-        if (text.length > Number(rule.value)) return { valid: false, message: `Max length: ${rule.value}` };
+        if (text.length > Number(rule.value)) return { valid: false, message: `Must be no more than ${rule.value} characters` };
         break;
       case 'pattern':
-        if (!new RegExp(`^(?:${rule.value})$`).test(text)) return { valid: false, message: patternDescriber.describe(rule.value) };
+        if (!new RegExp(`^(?:${rule.value})$`).test(text)) return { valid: false, message: patternMessage(rule.value) };
         break;
       case 'minInclusive':
-        if (compareToBound(text, rule.value, element) < 0) return { valid: false, message: `Min value: ${rule.value}` };
+        if (compareToBound(text, rule.value, element) < 0) return { valid: false, message: `Must be at least ${rule.value}` };
         break;
       case 'maxInclusive':
-        if (compareToBound(text, rule.value, element) > 0) return { valid: false, message: `Max value: ${rule.value}` };
+        if (compareToBound(text, rule.value, element) > 0) return { valid: false, message: `Must be no more than ${rule.value}` };
         break;
       case 'minExclusive':
         if (compareToBound(text, rule.value, element) <= 0) return { valid: false, message: `Must be greater than ${rule.value}` };
@@ -165,10 +159,10 @@ export function validateFieldValue(value, element) {
         if (compareToBound(text, rule.value, element) >= 0) return { valid: false, message: `Must be less than ${rule.value}` };
         break;
       case 'totalDigits':
-        if (totalDigitCount(text) > Number(rule.value)) return { valid: false, message: `Max total digits: ${rule.value}` };
+        if (totalDigitCount(text) > Number(rule.value)) return { valid: false, message: `Must have no more than ${rule.value} digits` };
         break;
       case 'fractionDigits':
-        if (fractionDigitCount(text) > Number(rule.value)) return { valid: false, message: `Max decimal places: ${rule.value}` };
+        if (fractionDigitCount(text) > Number(rule.value)) return { valid: false, message: `Must have no more than ${rule.value} decimal places` };
         break;
       default:
         break;

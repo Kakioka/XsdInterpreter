@@ -245,13 +245,30 @@ function getLineNumber(el) {
   return lineNumberEl ? (lineNumberEl.textContent || '').trim() : '';
 }
 
-/** "IndividualFirstName" → "Individual First Name". Not spec-mandated (§2 only says
- *  "human-readable label") — a plausible camelCase splitter, easy to swap later. */
+/** §4 "Labels": the WPF FallbackLabelResolver's rules. Words break at
+ *  lower→Upper ("firstName"), before the last capital of an acronym
+ *  ("IRSForm"), and between letters and digits ("Line1"); each word is
+ *  capitalized, all-caps words kept: "payerSSN" → "Payer SSN". */
 export function humanizeLabel(name) {
-  return name
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-    .trim();
+  const lower = (c) => /\p{Ll}/u.test(c);
+  const upper = (c) => /\p{Lu}/u.test(c);
+  const digit = (c) => /\d/.test(c);
+  const words = [];
+  let word = name[0] ?? '';
+  for (let i = 1; i < name.length; i++) {
+    const prev = name[i - 1];
+    const cur = name[i];
+    const acronymEnd = upper(prev) && upper(cur) && i + 1 < name.length && lower(name[i + 1]);
+    if ((lower(prev) && upper(cur)) || acronymEnd || digit(prev) !== digit(cur)) {
+      words.push(word);
+      word = '';
+    }
+    word += cur;
+  }
+  words.push(word);
+  return words
+    .map((w) => (w.length === 1 || [...w].every(upper) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1).toLowerCase()))
+    .join(' ');
 }
 
 /**

@@ -40,6 +40,7 @@ returning null, so add support there rather than working around it in the module
 
 What is covered: flattener, parser, xmlReader/xmlWriter (including the full fixture round-trip),
 facets (pattern→maxLength derivation, the native input constraints `controlFactory` applies),
+pattern descriptions, field sizing, format guidance and labels (`test/fieldGuidance.test.mjs`),
 formEngine, coloringService, undoService, searchService, testDataFiller, exportProfile, instanceIdentity, navModel (the nav tree as data, manifest order, the `schemaVersion`/`sourceSchemaFile` manifest fields), packager (ZIP bytes
 parsed back out of the central directory), autosaveStore, settingsStore (preferences,
 `lastSchema`, the once-only storage-failure report), the theme token set (`test/themes.test.mjs`
@@ -69,7 +70,7 @@ Self-contained check harnesses, one per implementation phase:
 | `dev/phase2-check.html` | FormEngine, xmlWriter/xmlReader round-trip |
 | `dev/phase3-check.html` | form rendering, repeating sections, radio groups |
 | `dev/phase4-check.html` | coloringService + undoService |
-| `dev/phase5-check.html` – `dev/phase8-check.html` | validation, search, test-data fill, theming, debug panel, packaging |
+| `dev/phase5-check.html` – `dev/phase8-check.html` | validation, search, test-data fill, theming, debug panel, packaging, Schema Settings (id source, field widths) |
 | `dev/phase9-check.html` | unmodeled-XSD-construct audit (see *Document hierarchy* below) |
 
 Each prints `PASS`/`FAIL` rows plus a summary count at the top, logs every failure to the

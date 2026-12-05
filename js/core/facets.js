@@ -16,7 +16,12 @@
 //   - totalDigitCount / fractionDigitCount — shared by validation and the
 //     typing guard so the two can never disagree about what "a digit" is.
 //
+//   - fieldSizeCategory / parseFieldSizeOverrides — a leaf's display width
+//     (parity 2.1, spec §7 "Field Sizing").
+//
 // Zero DOM: plain strings and numbers in, plain objects out.
+
+import { formatGuidance } from './patternDescriber.js';
 
 /** Every facet parser.js extracts as a ValidationRule (spec §2). Order here is
  *  irrelevant — rules keep their source order. */
@@ -179,6 +184,9 @@ export function isHtmlCompatiblePattern(pattern) {
   }
 }
 
+/** A pattern that admits nothing but digits: `[0-9]{9}`, `\d{5}(\d{4})?`. */
+const DIGITS_ONLY = /^(?:\\d|\[0-9\]|\{\d+(?:,\d*)?\}|[?*+()|^$])+$/;
+
 function ruleValue(rules, kind) {
   const r = rules.find((x) => x.kind === kind);
   return r ? r.value : undefined;
@@ -232,7 +240,7 @@ function tighter(a, b, direction) {
  * The native attributes and typing limits for one leaf's control. Every key is
  * optional; absent means "don't set it":
  *
- *   TextInput      maxLength, minLength, pattern
+ *   TextInput      maxLength, minLength, pattern, inputMode, placeholder
  *   NumericInput   min, max, step ('1'), maxTotalDigits, maxLength (typing guard)
  *   DecimalInput   min, max, step, maxTotalDigits, maxLength (typing guard)
  *   DatePicker     min, max (xs:date only — see below)
@@ -255,6 +263,10 @@ export function inputConstraints(element) {
       if (mins.length) out.minLength = Math.max(...mins);
       const pattern = ruleValue(rules, 'pattern');
       if (pattern && isHtmlCompatiblePattern(pattern)) out.pattern = pattern;
+      // Patterns are ANDed (§2), so one digits-only pattern makes the whole field digits-only.
+      if (rules.some((r) => r.kind === 'pattern' && DIGITS_ONLY.test(r.value))) out.inputMode = 'numeric';
+      const example = formatGuidance(element)?.example;
+      if (example) out.placeholder = `e.g. ${example}`;
       break;
     }
 
@@ -325,4 +337,75 @@ export function rejectsEdit(previous, next, constraints) {
     if (digits > constraints.maxTotalDigits && digits > totalDigitCount(prev)) return true;
   }
   return false;
+}
+
+// ---------------------------------------------------------------------------
+// Field sizing (parity 2.1, spec §7 "Field Sizing")
+// ---------------------------------------------------------------------------
+
+export const FIELD_SIZES = Object.freeze(['tiny', 'small', 'medium', 'large', 'full']);
+
+/** Of `thresholds` ([[limit, size], …] ascending), the size for `n`, else `fallback`. */
+function sizeFor(n, thresholds, fallback) {
+  return thresholds.find(([limit]) => n <= limit)?.[1] ?? fallback;
+}
+
+/**
+ * A leaf's width category: the per-schema override for its element name
+ * (`overrides` keys lowercased), else the WPF FieldSizeResolver heuristic.
+ * A pattern's derived maxLength (§2) is an ordinary maxLength rule here.
+ */
+export function fieldSizeCategory(element, overrides = {}) {
+  const override = overrides[element.elementName.toLowerCase()];
+  if (override) return override;
+  const rules = element.validationRules || [];
+  const label = (element.resolvedLabel || '').length;
+  switch (element.kind) {
+    case 'Checkbox':
+      return sizeFor(label, [[10, 'tiny'], [20, 'small'], [35, 'medium']], 'large');
+    case 'DatePicker':
+      return 'medium';
+    case 'Dropdown': {
+      const longest = Math.max(label, ...element.enumerationValues.map((o) => o.label.length));
+      return sizeFor(longest, [[5, 'tiny'], [12, 'small'], [25, 'medium'], [45, 'large']], 'full');
+    }
+    default: {
+      if (element.xsdDataType === 'xs:date' || element.xsdDataType === 'xs:dateTime') return 'medium';
+      const maxLen = finiteNumber(ruleValue(rules, 'maxLength') ?? ruleValue(rules, 'length'));
+      if (maxLen !== undefined) return sizeFor(maxLen, [[2, 'tiny'], [5, 'small'], [20, 'medium'], [50, 'large']], 'full');
+      const digits = finiteNumber(ruleValue(rules, 'totalDigits'));
+      if (digits !== undefined) return sizeFor(digits, [[4, 'small'], [10, 'medium']], 'large');
+      return 'full';
+    }
+  }
+}
+
+/**
+ * The Schema Settings override text → `{ElementName: size}` with sizes
+ * lowercased. Blank text is no overrides. Keys starting with `_` are comments
+ * (as in WPF's template). Throws with a readable message on anything else
+ * that isn't a valid entry, so a typo is reported rather than ignored.
+ */
+export function parseFieldSizeOverrides(text) {
+  if (!text || !text.trim()) return {};
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`Not valid JSON: ${err.message}`);
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Expected an object like {"ElementName": "Small"}');
+  const out = {};
+  for (const [name, size] of Object.entries(raw)) {
+    if (name.startsWith('_')) continue;
+    const s = String(size).toLowerCase();
+    if (!FIELD_SIZES.includes(s)) throw new Error(`"${name}": size must be one of Tiny, Small, Medium, Large, Full`);
+    out[name] = s;
+  }
+  return out;
+}
+
+/** Stored overrides → the lowercased-key map fieldSizeCategory reads. */
+export function fieldSizeLookup(overrides) {
+  return Object.fromEntries(Object.entries(overrides || {}).map(([k, v]) => [k.toLowerCase(), v]));
 }

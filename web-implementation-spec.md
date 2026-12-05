@@ -169,6 +169,10 @@ All models are plain JavaScript objects. Use JSDoc comments for type documentati
  */
 ```
 
+A rule carries no message of its own. Its message — worded for the person filling the form, as
+the desktop app's `UserFriendlyMessage` is — is generated from `kind` and `value` by §16's
+`validateFieldValue`; nothing in an XSD supplies a better one.
+
 #### Facet inheritance
 
 A simple type's rules come from its **whole restriction chain**: the element's own restriction (or its inline `xs:simpleType`'s), then each named base type's, down to a built-in type (`TypeLookupTable.restrictionChain`; stops at an unknown name, an `xs:list`/`xs:union`, or a cycle). They are merged per XSD's restriction semantics:
@@ -337,6 +341,16 @@ When encountering `xs:group ref="SomeName"`, look up the group in `TypeLookupTab
 `parseGlobalElement(name)`:
 1. Find `xs:element[@name=name]` at top level of the flat document.
 2. If not found, search inline elements declared within the root element's `complexType/sequence/all` — supports single-root schemas where child forms are inline.
+
+### Labels
+
+`resolvedLabel` comes from the element (or attribute) **name**, never its documentation — the
+documentation is help text, shown under the field (§7). This matches the desktop app, whose
+documentation-first label resolver exists but is switched off. `parser.humanizeLabel(name)`
+splits words at a lower→upper change (`firstName`), before the last capital of an acronym
+followed by lowercase (`IRSForm` → `IRS Form`), and between letters and digits (`Line1`,
+`1040Form`); each word gets an initial capital and lowercase rest, except all-capital words, which
+are kept (`payerSSN` → `Payer SSN`). A single-character word is uppercased.
 
 ### Path Building
 
@@ -588,7 +602,7 @@ Each control carries the native attributes its ValidationRules imply, computed b
 
 | Kind | Attributes |
 |---|---|
-| `TextInput` | `maxlength` = the smaller of `maxLength` / `length`; `minlength` = the larger of `minLength` / `length`; `pattern`, only if it compiles as the browser compiles `pattern` (the `v` flag) |
+| `TextInput` | `maxlength` = the smaller of `maxLength` / `length`; `minlength` = the larger of `minLength` / `length`; `pattern`, only if it compiles as the browser compiles `pattern` (the `v` flag); `inputmode="numeric"` when any of its patterns admits only digits (`[0-9]{9}`, `\d{5}(\d{4})?` — not `\d{3}-\d{2}`, whose hyphen a numeric keypad may lack); `placeholder="e.g. <example>"` when §16's describer gives the pattern an example |
 | `NumericInput` | `min` / `max` from `minInclusive` / `maxInclusive`; `minExclusive` / `maxExclusive` nudged one integer inward (`minExclusive 1000` → `min="1001"`); where both an inclusive and an exclusive bound exist, the tighter wins |
 | `DecimalInput` | as `NumericInput`, but on the `fractionDigits` grid: inclusive bounds snap onto it (`minInclusive "0.00000"` under `fractionDigits 2` → `min="0.00"`, an off-grid min rounds up and max down; a bound already on the grid keeps its own string), exclusive bounds move one `step` inward. Without `fractionDigits` there is no grid: inclusive bounds pass through as written and exclusive ones stay validation-only |
 | `DatePicker` | `min` / `max` from `minInclusive` / `maxInclusive`, for `xs:date` only, when the value is a plain `YYYY-MM-DD` (an `xs:dateTime` bound carries a timezone `datetime-local` cannot represent) |
@@ -596,6 +610,54 @@ Each control carries the native attributes its ValidationRules imply, computed b
 Of these, only `maxlength` on a text input stops typing. The rest drive the browser's spinner and picker bounds and the accessibility tree; `validateFieldValue` (§16) remains the authority on validity. A pattern that is valid in legacy JS regex mode but not under `v` (an unescaped `-` ending a class, XSD class subtraction) still gets its §16 check — it just gets no native attribute.
 
 **Typing limit on number inputs.** Browsers ignore `maxlength` on `<input type="number">`, so `totalDigits` (and a `maxLength`/`length` on a numeric type) is enforced by an `input` listener registered at creation, ahead of the renderer's own listeners: an edit that `facets.rejectsEdit(previous, next, constraints)` refuses is reverted to the previous value. Digits are counted as in §16 (sign and point excluded, leading zeros not significant). Only edits that make an overrun *worse* are refused, so a value loaded from XML that is already over the limit can still be deleted back under it. Range and pattern are never typing limits — a partially typed value is routinely out of range on its way to being in range.
+
+#### Format guidance
+
+A leaf with a pattern gets §16's description of it on its own line under the input
+(`.field-hint`), before any error. The text comes from `patternDescriber.formatGuidance`: the
+first pattern rule (most-derived first, §2) that parses. A pattern that doesn't parse gets no
+hint — a raw regex is not guidance — and Dropdowns and Checkboxes get none, having nothing to
+type.
+
+#### Date shorthand — deferred
+
+The desktop app accepts relative dates (`+1y-3m+5d`) typed into a date field. A native
+`<input type="date">` accepts no typed text, so this needs a text entry beside the picker; not
+built.
+
+### Field Sizing
+
+Every leaf has a width category, `tiny` | `small` | `medium` | `large` | `full`, set as
+`data-size` on its `.field-wrapper` and computed by `facets.fieldSizeCategory(element, overrides)`
+(the desktop app's rules):
+
+| Kind | Category |
+|---|---|
+| `Checkbox` | by label length: ≤10 tiny, ≤20 small, ≤35 medium, else large |
+| `DatePicker`, or `xsdDataType` `xs:date` / `xs:dateTime` | medium |
+| `Dropdown` | by the longer of the label and the longest option: ≤5 tiny, ≤12 small, ≤25 medium, ≤45 large, else full |
+| anything else with `maxLength` (or else `length`) | ≤2 tiny, ≤5 small, ≤20 medium, ≤50 large, else full — a pattern's derived `maxLength` (§2) counts |
+| …else with `totalDigits` | ≤4 small, ≤10 medium, else large |
+| otherwise | full |
+
+| Category | Input width (min – max) | Wrap mode: the field claims |
+|---|---|---|
+| tiny | 80 – 150 px | 400 px |
+| small | 140 – 240 px | 490 px |
+| medium | 250 – 400 px | 650 px |
+| large | 400 – 600 px | 850 px |
+| full | to the end of the row | the whole row |
+
+The widths apply to the input or select (a checkbox keeps its own size). In wrap mode (§13) a
+field's share is its label plus its input's widest size and fields grow to fill the row, so short
+fields pack several to a line and a full one sits alone.
+
+**Overrides.** File → Schema Settings has a *Field widths* box taking JSON in the desktop app's
+`field-sizes.json` format: `{"ElementName": "Small", …}`, element names matched
+case-insensitively, sizes any case, keys starting with `_` ignored as comments. Unlike the desktop
+app, an invalid entry is refused with its reason rather than silently dropped. Overrides are
+stored per schema (§12) and applied on Save to the fields already on the page as well as to every
+form rendered afterwards.
 
 ### Path Rewriting
 
@@ -1223,7 +1285,22 @@ works in either. The 18 beyond those shown above:
 `#RRGGBBAA` (alpha last — the default `overlayBackground` is `"#00000059"`, 35% black). This is
 deliberately not the desktop app's `#AARRGGBB`: a theme file written for that app needs its
 8-digit values reordered. Keys beginning with `_` (comment entries) are ignored.
-`elementStyles` and the background-image fields are not read.
+`elementStyles` is not read (inert in the desktop app too). The background images are below.
+
+### Background Images
+
+Three optional theme keys, each `{"filePath": "…", "opacity": 0.0–1.0}` (opacity defaults to 1)
+or `null`: `backgroundImage` behind the form area (`#form-area`), `toolbarBackgroundImage`
+(`#toolbar`) and `sidebarBackgroundImage` (`#sidebar`). The image covers its area, centered, and
+does not scroll with the form; opacity fades only the image, by laying the area's own color
+(`windowBackground`, or `panelBackground` for toolbar and sidebar) over it at `1 − opacity`.
+
+`filePath` is a URL relative to the theme file — a bundled theme can ship its images in
+`themes/`. A theme loaded with the file input has no location to be relative to, so there only
+a full URL works (`data:` for a self-contained file, or `https:`); a relative path there is
+skipped and the user told which images were. The desktop app's `{ThemeAssetsFolder}` placeholder
+does not exist here. An opacity outside 0–1, or an image with no `filePath`, rejects the theme as
+the desktop app does.
 
 ### Applying a Theme
 
@@ -1273,7 +1350,8 @@ Use `localStorage` to persist:
 - `xmlEditor.activeTheme` — theme name
 - `xmlEditor.lastSchema` — the last-loaded schema, as JSON `{folderName, rootFileName, rootElementName, packetName, loadedAt}`. Informational only: a page can't reopen a folder by name, so it is shown as a "Last used: …" line on the initial Load Schema prompt. Written once the root element is settled, so Switch Root updates it too.
 - `xmlEditor.lastPackagingSettings` — last-used packaging dialog values (JSON)
-- `xmlEditor.fieldSizeOverrides` — field sizing overrides (JSON) — *not yet implemented; needs field sizing*
+- field size overrides (§7 "Field Sizing") — not a key of their own: stored per schema as
+  `fieldSizeOverrides` in the per-schema settings, since element names mean nothing across schemas
 
 **Not storing data.** The user can choose not to have their data kept in the browser at all: a
 "Store my data in this browser" checkbox sits beside both Load Schema buttons (the initial
@@ -1665,7 +1743,7 @@ function validateFieldValue(value, element) {
   // Emptiness is a completeness concern, not a validity one (§22 invariant 4).
   // Short-circuit unconditionally — including for REQUIRED fields, which an
   // earlier draft of this spec let fall through into the rule loop, where
-  // String(undefined).length produced a spurious format message ("Min length: 6")
+  // String(undefined).length produced a spurious format message ("Must be at least 6 characters")
   // for a field whose actual problem was that it was empty. The callers below
   // all test emptiness themselves before reaching this.
   if (isEmpty(value)) return { valid: true };
@@ -1674,19 +1752,19 @@ function validateFieldValue(value, element) {
       // Every case breaks. Without the breaks (another earlier-draft bug) each
       // case falls through into every later case's condition too, misapplying
       // e.g. a minLength rule's own value as a maxLength threshold.
-      case 'length':         if (String(value).length !== +rule.value) return { valid: false, message: `Exact length: ${rule.value}` }; break;
-      case 'minLength':      if (String(value).length < +rule.value) return { valid: false, message: `Min length: ${rule.value}` }; break;
-      case 'maxLength':      if (String(value).length > +rule.value) return { valid: false, message: `Max length: ${rule.value}` }; break;
-      case 'pattern':        if (!new RegExp('^(?:' + rule.value + ')$').test(String(value))) return { valid: false, message: patternDescriber.describe(rule.value) }; break;
+      case 'length':         if (String(value).length !== +rule.value) return { valid: false, message: `Must be exactly ${rule.value} characters` }; break;
+      case 'minLength':      if (String(value).length < +rule.value) return { valid: false, message: `Must be at least ${rule.value} characters` }; break;
+      case 'maxLength':      if (String(value).length > +rule.value) return { valid: false, message: `Must be no more than ${rule.value} characters` }; break;
+      case 'pattern':        if (!new RegExp('^(?:' + rule.value + ')$').test(String(value))) return { valid: false, message: patternMessage(rule.value) }; break;
       // compareToBound: sign of (value - bound), or NaN when incomparable (fails no check).
-      case 'minInclusive':   if (compareToBound(value, rule.value, element) < 0)  return { valid: false, message: `Min value: ${rule.value}` }; break;
-      case 'maxInclusive':   if (compareToBound(value, rule.value, element) > 0)  return { valid: false, message: `Max value: ${rule.value}` }; break;
+      case 'minInclusive':   if (compareToBound(value, rule.value, element) < 0)  return { valid: false, message: `Must be at least ${rule.value}` }; break;
+      case 'maxInclusive':   if (compareToBound(value, rule.value, element) > 0)  return { valid: false, message: `Must be no more than ${rule.value}` }; break;
       case 'minExclusive':   if (compareToBound(value, rule.value, element) <= 0) return { valid: false, message: `Must be greater than ${rule.value}` }; break;
       case 'maxExclusive':   if (compareToBound(value, rule.value, element) >= 0) return { valid: false, message: `Must be less than ${rule.value}` }; break;
       case 'totalDigits':    if (totalDigitCount(value) > +rule.value)    // sign and point removed, leading zeros not significant
-                               return { valid: false, message: `Max total digits: ${rule.value}` }; break;
+                               return { valid: false, message: `Must have no more than ${rule.value} digits` }; break;
       case 'fractionDigits': if (fractionDigitCount(value) > +rule.value) // characters after the '.'
-                               return { valid: false, message: `Max decimal places: ${rule.value}` }; break;
+                               return { valid: false, message: `Must have no more than ${rule.value} decimal places` }; break;
       default: break;        // an unknown kind is ignored, not failed — the parser may extract kinds this switch doesn't know yet
     }
   }
@@ -1699,6 +1777,50 @@ function validateFieldValue(value, element) {
 `compareToBound` compares numerically for every kind except `DatePicker`, where it compares the lexical strings: `xs:date` / `xs:dateTime` values of the same shape sort chronologically, and a value and bound of different shapes (one with a timezone, one without) are incomparable rather than guessed at. (A bare `+value` comparison, as an earlier draft had it, is `NaN` for every date, so a range facet on a date passed silently.) `totalDigitCount` and `fractionDigitCount` live in `js/core/facets.js` and are shared with §7's typing limit, so the two can never disagree about what a digit is.
 
 Show error text below the input. Set the input's border to `var(--coloring-incomplete)`.
+
+### Pattern Descriptions
+
+**File:** `js/core/patternDescriber.js`. `patternMessage(pattern)` is a failed pattern's message:
+`describePattern(pattern).text`, or `"Format: <pattern>"` only when the pattern doesn't parse
+(`"Must match the required format"` for an empty one). `describePattern` returns
+`{text, example?}`, or `null` for a pattern that doesn't parse.
+
+**Every pattern that parses is described.** The desktop app's `PatternDescriber` is a chain of
+shape recognizers that falls back to the raw regex for anything else. Here the pattern is parsed
+into a tree — branches, pieces, quantifiers (`? * + {n} {n,} {n,m}`), groups, `.`, the escapes
+`\d \D \w \W \s \S \i \I \c \C \n \r \t`, `\p{…}` / `\P{…}`, and character classes with ranges,
+negation and subtraction (`[a-z-[aeiou]]`); `^`, `$` and `(?:` are tolerated — and the tree is
+rendered as English, so a shape nobody anticipated still reads correctly. Before rendering it is
+simplified without changing what it matches: alternatives of single characters become one class
+(`([A-Z]|&)`), redundant groups unwrap, and repeats of the same class add up (`[0-9][0-9]` →
+2 digits).
+
+| Shape | Example pattern | Text |
+|---|---|---|
+| fixed format — fixed length, every class `0-9`/`\d`, `A-Z` or `a-z`, other characters literal | `\d{3}-\d{2}-\d{4}` | `Format: 000-00-0000` |
+| one class, fixed count | `[0-9]{9}` | `Exactly 9 digits` |
+| literal options | `YES\|NO\|N/A` | `One of "YES", "NO", or "N/A"` |
+| one class at several fixed counts | `[A-Z0-9]{1}\|[A-Z0-9]{2}\|…\|[A-Z0-9]{15}` | `1 to 15 uppercase letters or digits` |
+| words: `(C S?)*C` or `C(S? C)*` | `([A-Za-z] ?)*[A-Za-z]` | `One or more letters, with single spaces allowed between them (not at the start or end)` |
+| anything else: pieces joined by ", then" | `[1-9][0-9]{3}-((0[1-9])\|(1[0-2]))` | `A digit 1 to 9, then 3 digits, then a hyphen, then either ("0", then a digit 1 to 9) or ("1", then a digit 0 to 2)` |
+
+Pieces read as counts of a class (`a digit`, `optionally a hyphen`, `3 digits`, `1 to 6 digits`,
+`up to 3 …`, `zero or more …`, `one or more …`), runs of literal characters as quoted text
+(`"--"`; a lone named character as `a hyphen`), alternatives as `either … or …` / `one of: …; …`,
+and a quantified group as `(…) 2 to 4 times`. Classes are named: digits, uppercase / lowercase
+letters (`letters` for both), subsets as `digits 1 to 9` / `letters C, P, or T` / `letters A to F
+in either case`, `!-~` as visible ASCII characters, punctuation by name (hyphen, apostrophe,
+opening parenthesis…), anything else quoted or as `U+XXXX`; negation reads "characters other
+than …".
+
+**Examples.** `example` is a sample value — each class drawn as its first character — given only
+for a fixed-length pattern, only when it isn't one character repeated, and only when it really
+matches the pattern. When every class draws as itself (`0`, `A`, `a`) and no literal could be
+mistaken for one, the sample *is* the format and the text is `Format: <sample>`.
+
+**No known-pattern table.** The desktop app first consults a JSON table of descriptions for exact
+patterns; its two shipped entries name one program's identifiers, and the recognizers already
+describe both patterns generically, so it has no equivalent here.
 
 ### Full Structural Schema Validation
 
@@ -2125,6 +2247,8 @@ js/
   core/
     flattener.js
     parser.js
+    facets.js            — facet-derived limits, field sizing
+    patternDescriber.js  — pattern → words (§16)
     formEngine.js
     navModel.js
     coloringService.js

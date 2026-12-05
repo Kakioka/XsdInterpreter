@@ -1,13 +1,16 @@
-// js/ui/schemaSettings.js — "Schema Settings" dialog: the per-schema override
-// for which attribute identifies an instance of a repeatable form.
+// js/ui/schemaSettings.js — "Schema Settings" dialog: the per-schema overrides
+// for which attribute identifies an instance of a repeatable form, and for
+// field widths.
 //
-// dev/PARITY_GAP_ANALYSIS.md 1.5. The heuristic is parser.js's
+// dev/PARITY_GAP_ANALYSIS.md 1.5 and 2.1 (spec §7 "Field Sizing"). The heuristic is parser.js's
 // selectInstanceIdSource; persistence is settingsStore.js. Built into the
 // <dialog id="schema-settings-overlay"> on open and shown with modal.js.
 
 import { isAttribute } from '../core/parser.js';
 import { findInstanceIdAttribute } from '../core/instanceIdentity.js';
-import { updateSchemaSettings, isDataStored } from '../core/settingsStore.js';
+import { updateSchemaSettings, loadSchemaSettings, isDataStored } from '../core/settingsStore.js';
+import { parseFieldSizeOverrides } from '../core/facets.js';
+import { setFieldSizeOverrides } from './formRenderer.js';
 import * as toolbar from './toolbar.js';
 import { openModal, closeModal } from './modal.js';
 
@@ -98,7 +101,24 @@ function openDialog() {
   const note = document.createElement('p');
   note.className = 'hint';
   note.textContent = 'Remembered for this schema. Forms already open keep their current ids.';
-  body.append(label, select, list, note);
+
+  const sizesLabel = document.createElement('label');
+  sizesLabel.htmlFor = 'schema-settings-field-sizes';
+  sizesLabel.textContent = 'Field widths';
+  const sizes = document.createElement('textarea');
+  sizes.id = 'schema-settings-field-sizes';
+  sizes.spellcheck = false;
+  sizes.placeholder = '{ "ZIPCode": "Small", "Notes": "Full" }';
+  const storedSizes = loadSchemaSettings(_appState.schemaSettingsKey).fieldSizeOverrides;
+  sizes.value = storedSizes && Object.keys(storedSizes).length ? JSON.stringify(storedSizes, null, 2) : '';
+  const sizesNote = document.createElement('p');
+  sizesNote.className = 'hint';
+  sizesNote.textContent = 'Element name → Tiny, Small, Medium, Large or Full. Fields not listed are sized from the schema.';
+  const sizesError = document.createElement('p');
+  sizesError.id = 'schema-settings-error';
+  sizesError.setAttribute('role', 'alert');
+
+  body.append(label, select, list, note, sizesLabel, sizes, sizesNote, sizesError);
 
   const footer = document.createElement('div');
   footer.id = 'schema-settings-footer';
@@ -111,8 +131,17 @@ function openDialog() {
   saveBtn.id = 'schema-settings-save-btn';
   saveBtn.textContent = 'Save';
   saveBtn.addEventListener('click', () => {
+    let fieldSizeOverrides;
+    try {
+      fieldSizeOverrides = parseFieldSizeOverrides(sizes.value);
+    } catch (err) {
+      sizesError.textContent = `Field widths: ${err.message}`;
+      sizes.focus();
+      return;
+    }
     schemaParser.instanceIdSource = toSetting(select.value);
-    const stored = updateSchemaSettings(_appState.schemaSettingsKey, { instanceIdSource: schemaParser.instanceIdSource });
+    setFieldSizeOverrides(fieldSizeOverrides);
+    const stored = updateSchemaSettings(_appState.schemaSettingsKey, { instanceIdSource: schemaParser.instanceIdSource, fieldSizeOverrides });
     toolbar.setStatus(
       !stored
         ? 'Schema settings apply to this session only (browser storage is unavailable)'

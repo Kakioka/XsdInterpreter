@@ -37,6 +37,8 @@ function createTextInput(element) {
   if (c.maxLength !== undefined) input.maxLength = c.maxLength;
   if (c.minLength !== undefined) input.minLength = c.minLength;
   if (c.pattern !== undefined) input.pattern = c.pattern;
+  if (c.inputMode !== undefined) input.inputMode = c.inputMode;
+  if (c.placeholder !== undefined) input.placeholder = c.placeholder;
   return input;
 }
 

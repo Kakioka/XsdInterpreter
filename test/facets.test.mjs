@@ -231,7 +231,7 @@ test('length requires the exact character count', () => {
   assert.equal(validateFieldValue('12345678', el).valid, false);
   assert.equal(validateFieldValue('1234567890', el).valid, false);
   assert.equal(validateFieldValue('123456789', el).valid, true);
-  assert.equal(validateFieldValue('12345678', el).message, 'Exact length: 9');
+  assert.equal(validateFieldValue('12345678', el).message, 'Must be exactly 9 characters');
 });
 
 test('minExclusive / maxExclusive reject the bound itself', () => {

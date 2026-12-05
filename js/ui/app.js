@@ -204,8 +204,9 @@ function activateRootElement(rootElementName) {
   appState.schemaSource.rootElementName = rootElementName;
 
   appState.schemaSettingsKey = schemaSettingsKey(appState.targetNamespace, rootFileName, rootElementName);
-  const { instanceIdSource } = loadSchemaSettings(appState.schemaSettingsKey);
+  const { instanceIdSource, fieldSizeOverrides } = loadSchemaSettings(appState.schemaSettingsKey);
   appState.schemaParser = new SchemaParser(flatDoc, rootElementName, instanceIdSource);
+  formRenderer.setFieldSizeOverrides(fieldSizeOverrides);
   appState.manifest = analyzePacket(flatDoc, rootElementName, { sourceFiles: appState.sourceFiles });
   rememberCurrentSchema();
 

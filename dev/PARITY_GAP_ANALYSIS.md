@@ -308,7 +308,9 @@ and **`length`** — and derives a synthetic `maxLength` from a `pattern` when n
 (`coloringService.js` keeps its own copy of the switch — keep both in sync); add the same
 pattern→maxLength derivation, since field sizing (2.1) depends on it too.
 
-### 1.10 `ValidationRule.userFriendlyMessage` has no web equivalent
+### 1.10 `ValidationRule.userFriendlyMessage` has no web equivalent — **DONE**
+
+*Phase 8: `validateFieldValue` words every message as WPF does ("Must be at least 6 characters"), patterns through the describer (2.3). Rules carry no message field — nothing in an XSD supplies one (spec §2).*
 
 WPF `ValidationRule` carries an optional `UserFriendlyMessage` that controls prefer over the
 generic fallback. The web `validationRules` objects are `{kind, value}` only, so every message
@@ -329,7 +331,9 @@ diagnosis is wrong.
 
 ## Tier 2 — Whole subsystems present in WPF, absent in web
 
-### 2.1 Field sizing (`Core/UIGeneration/FieldSizeResolver.cs`, 344 LOC) — *spec gap, see Tier 4*
+### 2.1 Field sizing (`Core/UIGeneration/FieldSizeResolver.cs`, 344 LOC) — **DONE**
+
+*Phase 8: spec §7 "Field Sizing"; `facets.fieldSizeCategory`, `data-size` + CSS. The heuristic below is the analysis's summary; the C# source (followed) also has Small steps for text, dropdowns and `totalDigits`, and counts a dropdown's label. Overrides are per-schema JSON in Schema Settings, refused when invalid.*
 
 Five categories (Tiny / Small / Medium / Large / Full) resolved per leaf from schema
 constraints, with a JSON override file. The heuristic, verbatim from the C#:
@@ -373,7 +377,9 @@ The **two-tier prefix filter** is the one piece worth matching rule-for-rule —
 Also missing from the web flattener: the `_sourceFile` relative-path annotation the whole
 pipeline (and `PacketSection.SourceSchemaFile`) depends on.
 
-### 2.3 Pattern describer (`Core/Parsing/PatternDescriber.cs`, 725 LOC) — *spec gap*
+### 2.3 Pattern describer (`Core/Parsing/PatternDescriber.cs`, 725 LOC) — **DONE**
+
+*Phase 8: spec §16 "Pattern Descriptions", `js/core/patternDescriber.js`. **No known-pattern table** (user decision): WPF's two entries named one program's identifiers. Beyond WPF: the pattern is parsed and rendered rather than matched against a few shapes, so every pattern that parses is described — all 81 in `sample-schemas/` — and `Format: <regex>` remains only for malformed ones.*
 
 Converts XSD regexes into human-readable text via a 7-stage resolution order: known-pattern
 JSON table (embedded + external override at `{ExeDir}/Parsing/known-patterns.json`) → literal
@@ -393,14 +399,18 @@ genuinely reusable as-is, and carries most of the value. The later stages are re
 heuristics worth rebuilding in whatever form reads cleanly in JS; the C# staging order is a
 useful guide to *which* patterns matter, not a structure to reproduce.
 
-### 2.4 Date shorthand (`Core/Parsing/DateShorthandParser.cs`, 105 LOC) — *spec gap*
+### 2.4 Date shorthand (`Core/Parsing/DateShorthandParser.cs`, 105 LOC) — *deferred*
+
+*Phase 8: spec §7 notes it as deferred — a native date input takes no typed text, so it needs a text entry beside the picker.*
 
 Character-scanner (no regex) for compound relative-date expressions such as `+1y-3m+5d`: units
 `d`/`m`/`y`, optional per-segment sign, base date defaulting to today, overflow-guarded at
 6-digit amounts. Wired into `DatePickerControl.OnDatePickerPreviewKeyDown`. Zero occurrences of
 "shorthand" in the web codebase or the spec.
 
-### 2.5 Label resolution chain (`Core/LabelResolution/`, 3 classes)
+### 2.5 Label resolution chain (`Core/LabelResolution/`, 3 classes) — **DONE**
+
+*Checked in Phase 8: WPF's `XsdDocumentationLabelResolver` is commented out of the chain in `App.xaml.cs`, so labels come from names there too. `humanizeLabel` now follows `FallbackLabelResolver` (letter/digit splits, word capitalization); spec §4 "Labels". No pluggable chain — one resolver is all either app uses.*
 
 `ChainedLabelResolver` → `XsdDocumentationLabelResolver` → `FallbackLabelResolver` (90 LOC).
 The web app has a single `humanizeLabel(name)` in `parser.js` with no documentation-first
@@ -431,7 +441,7 @@ each construct.
 
 ## Tier 3 — Feature-level gaps within subsystems that do exist
 
-### 3.1 Theming: 17 of 35 color tokens — **DONE** (tokens only)
+### 3.1 Theming: 17 of 35 color tokens — **DONE** (tokens; background images in Phase 8)
 
 *All 35 tokens are implemented (Phase 6 of `dev/IMPLEMENTATION_ORDER.md`). 8-digit hex is CSS's
 `#RRGGBBAA`, not WPF's `#AARRGGBB` — a WPF theme file needs those values reordered. The background images, Christmas theme, ⓘ icon and token inspector below
@@ -526,7 +536,9 @@ The web app already has a good pattern for this (`#choose-root-dialog-overlay`,
 ports. Note that unmatched fields *do* also surface in the validation panel as
 `kind: 'unmatched'`, so the alert is partly redundant.
 
-### 3.6 Settings persistence: two spec'd keys unimplemented — **half done**
+### 3.6 Settings persistence: two spec'd keys unimplemented — **DONE**
+
+*Phase 8: field size overrides live in the per-schema settings rather than a global `fieldSizeOverrides` key (element names mean nothing across schemas).*
 
 *`xmlEditor.lastSchema` is implemented (shown on the load prompt). All stored user data, autosave
 included, can be switched off from beside the Load buttons. `fieldSizeOverrides` waits on
@@ -562,13 +574,13 @@ built as "parity work" until the spec describes them. Each needs a spec section 
 
 | Feature | WPF source | Spec status |
 |---|---|---|
-| Field sizing (5 categories + override JSON) | `FieldSizeResolver.cs` | §12 names the localStorage key only; no definition |
+| Field sizing (5 categories + override JSON) | `FieldSizeResolver.cs` | **written** — §7 "Field Sizing" (Phase 8) |
 | Schema diff pipeline | `Core/SchemaDiff/` (7 files) + 2 dialogs | not mentioned |
-| Pattern describer | `PatternDescriber.cs` + `known-patterns.json` | §16 *calls* `patternDescriber.describe()` without defining it |
-| Date shorthand input | `DateShorthandParser.cs` | not mentioned |
-| Theme background images (3 areas) | `ThemeApplicator` + `BackgroundImageSettings` | not mentioned in §12 |
+| Pattern describer | `PatternDescriber.cs` + `known-patterns.json` | **written** — §16 "Pattern Descriptions" (Phase 8) |
+| Date shorthand input | `DateShorthandParser.cs` | **written as deferred** — §7 (Phase 8) |
+| Theme background images (3 areas) | `ThemeApplicator` + `BackgroundImageSettings` | **written** — §12 "Background Images" (Phase 8) |
 | Theme `elementStyles` | `ThemeApplicator` | not mentioned (inert in WPF — recommend *not* adding) |
-| Label resolver chain | `Core/LabelResolution/` | §4 implies a single `humanizeLabel` |
+| Label resolver chain | `Core/LabelResolution/` | **written** — §4 "Labels" (Phase 8) |
 
 ---
 

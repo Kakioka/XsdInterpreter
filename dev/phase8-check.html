@@ -369,6 +369,25 @@
         document.getElementById('schema-settings-save-btn').click();
         check('Save applies and persists it', schemaParser.instanceIdSource.mode === 'none' && settingsStore.loadSchemaSettings('phase8').instanceIdSource.mode === 'none');
         check('Save closes the dialog', !overlay.open);
+
+        // Field widths (spec §7 "Field Sizing"): strict parse, then applied to
+        // fields already on the page without a re-render.
+        const leafEl = { kind: 'TextInput', elementName: 'PacketId', resolvedLabel: 'Packet Id', validationRules: [], enumerationValues: [] };
+        const fieldWrapper = Object.assign(document.createElement('div'), { className: 'field-wrapper', _schemaElement: leafEl });
+        document.body.appendChild(fieldWrapper);
+        document.getElementById('schema-settings-btn').click();
+        const sizes = document.getElementById('schema-settings-field-sizes');
+        sizes.value = '{"PacketId": "Huge"}';
+        document.getElementById('schema-settings-save-btn').click();
+        check('An invalid field width is refused, with a reason', overlay.open && document.getElementById('schema-settings-error').textContent.includes('PacketId'));
+        sizes.value = '{"packetid": "Tiny"}';
+        document.getElementById('schema-settings-save-btn').click();
+        check('A valid field width saves and closes', !overlay.open && settingsStore.loadSchemaSettings('phase8').fieldSizeOverrides.packetid === 'tiny');
+        check('...and re-sizes fields already rendered', fieldWrapper.dataset.size === 'tiny', fieldWrapper.dataset.size);
+        document.getElementById('schema-settings-btn').click();
+        check('Reopening shows the stored widths', JSON.parse(document.getElementById('schema-settings-field-sizes').value).packetid === 'tiny');
+        document.querySelector('#schema-settings-footer button').click(); // Cancel
+        fieldWrapper.remove();
         clearLocalStorage();
       }
 

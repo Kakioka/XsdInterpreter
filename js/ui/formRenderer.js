@@ -20,6 +20,21 @@ import * as coloring from './coloring.js';
 import { validateField } from './validation.js';
 import { hasPathPrefix, instancePath } from '../core/parser.js';
 import { FieldValueChangeAction, RadioBranchSwapAction, RepeatingInstanceAddAction, RepeatingInstanceRemoveAction } from '../core/undoService.js';
+import { fieldSizeCategory, fieldSizeLookup } from '../core/facets.js';
+import { formatGuidance } from '../core/patternDescriber.js';
+
+/** The loaded schema's field size overrides (§7 "Field Sizing"), lowercased keys. */
+let fieldSizeOverrides = {};
+
+/** Sets the overrides for every leaf rendered from now on, and re-sizes the
+ *  leaves already under `rootEl` — the Schema Settings dialog's Save applies
+ *  without a re-render. */
+export function setFieldSizeOverrides(overrides, rootEl = document) {
+  fieldSizeOverrides = fieldSizeLookup(overrides);
+  rootEl.querySelectorAll('.field-wrapper').forEach((wrapper) => {
+    if (wrapper._schemaElement) wrapper.dataset.size = fieldSizeCategory(wrapper._schemaElement, fieldSizeOverrides);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Entry point / dispatch (§7)
@@ -457,6 +472,8 @@ function buildLeafControl(element, formEngine, depth, undoService) {
   const wrapper = document.createElement('div');
   wrapper.classList.add('field-wrapper');
   wrapper.dataset.path = element.elementPath;
+  wrapper.dataset.size = fieldSizeCategory(element, fieldSizeOverrides); // §7 "Field Sizing"
+  wrapper._schemaElement = element;
 
   const label = document.createElement('label');
   if (element.lineNumber) {
@@ -543,7 +560,18 @@ function buildLeafControl(element, formEngine, depth, undoService) {
   controlGroup.classList.add('field-control');
   controlGroup.append(colorBorder, input);
 
-  wrapper.append(label, controlGroup, errorText);
+  wrapper.append(label, controlGroup);
+
+  // Backlog D.4: what the format is, before the user gets it wrong — only when
+  // the describer can say it in words (never a raw regex).
+  const guidance = formatGuidance(element);
+  if (guidance) {
+    const hint = document.createElement('span');
+    hint.classList.add('field-hint');
+    hint.textContent = guidance.text;
+    wrapper.append(hint);
+  }
+  wrapper.append(errorText);
 
   if (element.documentation) {
     const tooltip = document.createElement('span');

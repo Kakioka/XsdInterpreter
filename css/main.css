@@ -518,12 +518,29 @@ fieldset.group-container legend {
   outline: none;
 }
 
-.field-wrapper .field-error {
+.field-wrapper .field-error,
+.field-wrapper .field-hint {
   flex: 1 0 100%;
   margin-left: 11px; /* roughly under the input, after the color-border strip */
   color: var(--validation-error-text);
   font-size: 12px;
 }
+
+/* Backlog D.4: the pattern described in words, under the input. */
+.field-wrapper .field-hint {
+  color: var(--secondary-text);
+}
+
+/* §7 "Field Sizing": data-size (formRenderer.js, from facets.fieldSizeCategory)
+ * gives each text/number/date input and select a width range; Full stretches
+ * to the end of the row. Checkboxes keep their own size — their category only
+ * affects how much room the field claims in wrap mode (below). */
+.field-wrapper[data-size="tiny"]   :is(input:not([type="checkbox"]), select) { flex: 1 1 150px; min-width: 80px;  max-width: 150px; }
+.field-wrapper[data-size="small"]  :is(input:not([type="checkbox"]), select) { flex: 1 1 240px; min-width: 140px; max-width: 240px; }
+.field-wrapper[data-size="medium"] :is(input:not([type="checkbox"]), select) { flex: 1 1 400px; min-width: 250px; max-width: 400px; }
+.field-wrapper[data-size="large"]  :is(input:not([type="checkbox"]), select) { flex: 1 1 600px; min-width: 400px; max-width: 600px; }
+.field-wrapper[data-size="full"]   :is(input:not([type="checkbox"]), select) { flex: 1 1 auto; max-width: none; }
+.field-wrapper[data-size="full"] .field-control { flex: 1 1 auto; }
 
 .color-border {
   width: 3px;
@@ -694,6 +711,14 @@ body.layout-wrap .repeating-instance > .field-wrapper,
 body.layout-wrap .branch-content > .field-wrapper {
   flex: 1 1 320px;
 }
+
+/* Sized fields claim label + their input's widest size, so short fields pack
+ * several to a row and a Full one takes a row of its own (§7 "Field Sizing"). */
+body.layout-wrap :is(fieldset.group-container, .sequence-container, .repeating-instance, .branch-content) > .field-wrapper[data-size="tiny"]   { flex-basis: 400px; }
+body.layout-wrap :is(fieldset.group-container, .sequence-container, .repeating-instance, .branch-content) > .field-wrapper[data-size="small"]  { flex-basis: 490px; }
+body.layout-wrap :is(fieldset.group-container, .sequence-container, .repeating-instance, .branch-content) > .field-wrapper[data-size="medium"] { flex-basis: 650px; }
+body.layout-wrap :is(fieldset.group-container, .sequence-container, .repeating-instance, .branch-content) > .field-wrapper[data-size="large"]  { flex-basis: 850px; }
+body.layout-wrap :is(fieldset.group-container, .sequence-container, .repeating-instance, .branch-content) > .field-wrapper[data-size="full"]   { flex-basis: 100%; }
 
 /* Every non-field child (nested fieldset/sequence/repeating-section/radio-
  * group, plus the remove-btn a repeating-instance ends with) forces a line
@@ -1331,6 +1356,29 @@ dialog::backdrop {
   padding-left: 18px;
   font-size: 12.5px;
   color: var(--secondary-text);
+}
+
+#schema-settings-field-sizes {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 7em;
+  margin-top: 6px;
+  padding: 4px 6px;
+  font-family: monospace;
+  font-size: 12.5px;
+  background: var(--control-background);
+  border: 1px solid var(--control-border);
+  color: var(--primary-text);
+}
+
+#schema-settings-error {
+  color: var(--validation-error-text);
+  font-size: 12.5px;
+}
+
+#schema-settings-error:empty {
+  display: none;
 }
 
 #schema-settings-footer {
