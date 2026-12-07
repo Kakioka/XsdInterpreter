@@ -267,6 +267,16 @@ constructs stop being silent, because the real validator sees them even though t
 doesn't. Keep the hand-rolled walk for *live* per-field feedback; use the real validator at
 Validate/Save/Package time.
 
+**Spiked in Phase 10 — not adopted (user's decision).** `xmllint-wasm` 5.3.0 (libxml2 2.13.8,
+MIT, ~860 KB of which 780 KB is the `.wasm`, runs in a Worker, no network, relative
+`xs:include` resolved from an in-memory file system) validated the real 42-file set in ~110 ms
+per call, worker start-up included. Against this app's own output it found three bugs the
+hand-rolled walk could not see, plus a fourth on empty forms — all now fixed by hand (see
+`dev/IMPLEMENTATION_ORDER.md` Phase 10). Adopting it would mean vendoring six files; the decision
+was to keep the no-dependency rule. Worth revisiting if a schema arrives that uses one of the
+nine constructs still unmodeled: the spike script pattern (fill → write → validate) is recorded
+there.
+
 Worth a spike before committing: WASM bundle size against the offline-deployment constraint, and
 whether the error paths can be translated back to control paths the way WPF's
 `TranslateToControlPath` did.

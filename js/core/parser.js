@@ -90,31 +90,6 @@ export function isRepeatingContentContainer(el) {
   return kids.length === 1 && kids[0].isRepeating && kids[0].isGeneratedWrapper;
 }
 
-/**
- * The choice-analogue of isRepeatingContentContainer: a named element whose
- * entire content model is a single bare xs:choice (e.g. EntityTypeChoice,
- * PaymentMethodChoice — named only to host the choice, no sibling fields of
- * its own). Confirmed against sample-schemas/SamplePacket.xml: OrgLegalName /
- * BankRoutingNumber etc. appear directly under the GRANDPARENT element with no
- * <EntityTypeChoice>/<PaymentMethodChoice> wrapper tag in the actual XML at all
- * — only WALKTHROUGH.md's illustrative snippet shows the wrapper, which this
- * fixture-driven behavior overrides as the authoritative contract (Phase 2).
- * The outer element's name still contributes a path segment for FormEngine/UI
- * purposes (e.g. "SampleEntityForm.EntityTypeChoice.EntityTypeChoiceChoice...")
- * — it just never becomes an XML tag, exactly like isRepeatingContentContainer's
- * Entry wrapper never becomes one.
- */
-export function isChoiceOnlyContainer(el) {
-  const kids = structuralChildren(el);
-  return kids.length === 1 && kids[0].kind === 'RadioGroup';
-}
-
-/** A node that never becomes an XML tag of its own: its children's tags sit
- *  directly in its parent's element. Its name is still a path segment. */
-export function isTagless(el) {
-  return isTransparent(el) || isChoiceOnlyContainer(el);
-}
-
 /** A field: an attribute or a childless element. Transparent wrappers are
  *  never fields, even degenerately childless ones (§22 invariants 24/29). */
 export function isLeafLike(el) {
@@ -139,7 +114,7 @@ export function isLeafLike(el) {
  * Visitors recurse themselves (walkSchema on each child, or on a selected
  * option's children), so each keeps control of order, context and return
  * value. What lives here, once, is which shape a node is and what its path
- * is; the XML-only shapes (isTagless, isRepeatingContentContainer) are the
+ * is; the XML-only shapes (isTransparent, isRepeatingContentContainer) are the
  * writer's and reader's concern and stay there.
  */
 export function walkSchema(element, parentPath, visitor, ...args) {
@@ -472,6 +447,9 @@ export function createSchemaElement(fields) {
     isGeneratedWrapper: !!fields.isGeneratedWrapper,
     isAttribute: !!fields.isAttribute,
     isInstanceIdSource: !!fields.isInstanceIdSource,
+    // XSD `fixed`: the only value the field may hold. Never put in FormState —
+    // the writer and coloring read it from here (§22 invariant 31).
+    fixedValue: fields.fixedValue ?? null,
     enumerationValues: fields.enumerationValues ?? [],
     validationRules: fields.validationRules ?? [],
     children: fields.children ?? [],
@@ -559,6 +537,30 @@ export class TypeLookupTable {
     const base = restriction && restriction.getAttribute('base');
     if (!base) return typeName;
     return this.resolveUltimateBaseType(base, seen);
+  }
+
+  /**
+   * The values of an xs:union whose every member is an enumeration, e.g.
+   * "CountryType or the literal US" → one dropdown of both. [] when any member
+   * is open-ended (a built-in, an unknown name, an unenumerated restriction or
+   * an xs:list), since a closed list would then reject valid input.
+   */
+  unionEnumerations(simpleTypeEl, seen = new Set()) {
+    const union = firstChild(simpleTypeEl, 'union');
+    if (!union || seen.has(simpleTypeEl)) return [];
+    seen.add(simpleTypeEl);
+    const memberNames = (union.getAttribute('memberTypes') || '').split(/\s+/).filter(Boolean);
+    const members = [...memberNames.map((n) => this.getSimpleType(n)), ...children(union, 'simpleType')];
+    const values = [];
+    for (const member of members) {
+      const restriction = member && firstChild(member, 'restriction');
+      const own = !member ? []
+        : restriction ? mergeRestrictionChain([restriction, ...this.restrictionChain(restriction.getAttribute('base'))]).enumerationValues
+        : this.unionEnumerations(member, seen);
+      if (own.length === 0) return [];
+      for (const v of own) if (!values.some((x) => x.value === v.value)) values.push(v);
+    }
+    return values;
   }
 }
 
@@ -649,6 +651,7 @@ export class SchemaParser {
       minOccurs: occurs.minOccurs,
       maxOccurs: occurs.maxOccurs,
       elementPath,
+      fixedValue: defEl.getAttribute('fixed'),
     };
 
     if (inlineComplexType) {
@@ -691,8 +694,13 @@ export class SchemaParser {
       base.originalTypeName = typeAttr;
     }
 
-    const { validationRules, enumerationValues } = mergeRestrictionChain(chain);
-    const xsdDataType = ultimateBase || 'xs:string';
+    let { validationRules, enumerationValues } = mergeRestrictionChain(chain);
+    // The chain stops at a type that isn't a restriction — an xs:union or xs:list.
+    const endType = chain.length ? this.types.getSimpleType(chain.at(-1).getAttribute('base')) : inlineSimpleTypeEl ?? this.types.getSimpleType(typeAttr);
+    if (enumerationValues.length === 0 && endType) enumerationValues = this.types.unionEnumerations(endType);
+    // Always a built-in: a union, list or unresolvable name has no single
+    // primitive base, and its own name must not leak in as a data type.
+    const xsdDataType = ultimateBase && isXsPrimitive(ultimateBase) ? ultimateBase : 'xs:string';
     return createSchemaElement({
       ...base,
       xsdDataType,
@@ -818,6 +826,7 @@ export class SchemaParser {
         maxOccurs: 1,
         elementPath: joinPath(ownerPath, name),
         isAttribute: true,
+        fixedValue: attrEl.getAttribute('fixed'),
       };
       return this._finishSimpleType(attrBase, typeAttr, inlineSimpleType);
     });

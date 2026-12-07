@@ -231,7 +231,7 @@ test('SampleSummary resolves through the inline-element fallback (§4)', () => {
 });
 
 test('shared shape predicates agree with the parsed tree (the six-way dispatch contract)', async () => {
-  const { isTransparent, isAttribute, isLeaf, isRepeatingContentContainer, isChoiceOnlyContainer, joinPath } =
+  const { isTransparent, isAttribute, isLeaf, isRepeatingContentContainer, joinPath } =
     await import('../js/core/parser.js');
 
   const entityForm = parser.parseGlobalElement('SampleEntityForm');
@@ -247,6 +247,6 @@ test('shared shape predicates agree with the parsed tree (the six-way dispatch c
   assert.equal(isLeaf(findByName(entityForm, 'FormerName')), true);
   assert.equal(isLeaf(findByName(entityForm, 'RegisteredAddress')), false);
   assert.equal(isRepeatingContentContainer(findByName(entityForm, 'PriorNameList')), true);
-  assert.equal(isChoiceOnlyContainer(findByName(entityForm, 'EntityTypeChoice')), true);
-  assert.equal(isChoiceOnlyContainer(findByName(entityForm, 'RegisteredAddress')), false);
+  // A real element whose type is a bare xs:choice still has a tag of its own (§22 invariant 28).
+  assert.equal(isTransparent(findByName(entityForm, 'EntityTypeChoice')), false);
 });

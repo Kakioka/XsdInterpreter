@@ -244,6 +244,7 @@ function getEffectiveFilter(options) {
 function fillLeaf(element, path, values, options) {
   const filter = getEffectiveFilter(options);
   if (filter && !filter(element)) return;
+  if (element.fixedValue != null) return; // the writer supplies a fixed value itself
   values[path.toLowerCase()] = generateLeafValue(element);
 }
 

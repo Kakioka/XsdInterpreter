@@ -683,16 +683,6 @@
       </xs:documentation>
     </xs:annotation>
     <xs:complexType>
-      <!-- [FEATURE: xs:attribute] documentId identifies the repeating instance -->
-      <xs:attribute name="documentId" type="xs:string" use="optional">
-        <xs:annotation>
-          <xs:documentation>
-            Unique identifier for this event log instance. Used by the XML reader
-            to derive FormInstanceKey.InstanceId, so reloading preserves which
-            instance maps to which saved form state.
-          </xs:documentation>
-        </xs:annotation>
-      </xs:attribute>
       <xs:sequence>
 
         <xs:element name="EventTitle" type="ShortStringType">
@@ -753,6 +743,16 @@
         <xs:group ref="FlagsGroup"/>
 
       </xs:sequence>
+      <!-- [FEATURE: xs:attribute] documentId identifies the repeating instance -->
+      <xs:attribute name="documentId" type="xs:string" use="optional">
+        <xs:annotation>
+          <xs:documentation>
+            Unique identifier for this event log instance. Used by the XML reader
+            to derive FormInstanceKey.InstanceId, so reloading preserves which
+            instance maps to which saved form state.
+          </xs:documentation>
+        </xs:annotation>
+      </xs:attribute>
     </xs:complexType>
   </xs:element>
 

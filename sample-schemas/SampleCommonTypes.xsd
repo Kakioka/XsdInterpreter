@@ -138,12 +138,6 @@
     <xs:annotation>
       <xs:documentation>A mailing or physical address.</xs:documentation>
     </xs:annotation>
-    <!-- xs:attribute: exercises attribute support (prepended to children list) -->
-    <xs:attribute name="addressKind" type="xs:string" use="optional">
-      <xs:annotation>
-        <xs:documentation>Mailing or Physical address indicator.</xs:documentation>
-      </xs:annotation>
-    </xs:attribute>
     <xs:sequence>
       <xs:element name="StreetLine1" type="ShortStringType">
         <xs:annotation>
@@ -172,6 +166,12 @@
         </xs:simpleType>
       </xs:element>
     </xs:sequence>
+    <!-- xs:attribute: exercises attribute support (prepended to children list; XSD requires it after the content model) -->
+    <xs:attribute name="addressKind" type="xs:string" use="optional">
+      <xs:annotation>
+        <xs:documentation>Mailing or Physical address indicator.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
   </xs:complexType>
 
   <!--

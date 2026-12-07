@@ -13,6 +13,7 @@
 import { inputConstraints, rejectsEdit } from '../core/facets.js';
 
 export function create(element) {
+  if (element.fixedValue != null) return createFixedInput(element);
   switch (element.kind) {
     case 'TextInput':
       return createTextInput(element);
@@ -28,6 +29,16 @@ export function create(element) {
     default:
       return createTextInput(element); // defensive fallback — every ElementKind above is a leaf kind
   }
+}
+
+/** A `fixed` field has exactly one value, which the writer supplies: shown, not
+ *  edited. The placeholder carries it, so FormState stays empty (§22 invariant 31). */
+function createFixedInput(element) {
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.readOnly = true;
+  input.placeholder = element.fixedValue;
+  return input;
 }
 
 function createTextInput(element) {

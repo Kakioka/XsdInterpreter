@@ -217,6 +217,24 @@ test('a repeating section writes the OUTER tag per instance, never the synthetic
   assert.equal(lists[1].querySelector('FormerName').textContent, 'Second');
 });
 
+test('an element whose type is a bare xs:choice keeps its own tag; only the Choice/Option wrappers are tagless', () => {
+  // §22 invariant 28. Found by validating real-schema output with libxml2: dropping
+  // the tag made 15 sites in sample-schemas/SampleSchema/ invalid (Phase 10).
+  const choicePath = 'SampleEntityForm.EntityTypeChoice.EntityTypeChoiceChoice';
+  const state = emptyFormState(
+    { [`${choicePath}.EntityTypeChoiceChoiceOption2.OrgLegalName`.toLowerCase()]: 'Acme' },
+    { [choicePath.toLowerCase()]: `${choicePath}.EntityTypeChoiceChoiceOption2` }
+  );
+  const scratchDoc = document.implementation.createDocument(null, 'Scratch', null);
+  buildNodes(scratchDoc.documentElement, parser.parseGlobalElement('SampleEntityForm'), state);
+
+  const wrapper = scratchDoc.documentElement.querySelector(':scope > SampleEntityForm').querySelector(':scope > EntityTypeChoice');
+  assert.ok(wrapper, '<EntityTypeChoice> is written');
+  assert.equal(wrapper.querySelector(':scope > OrgLegalName').textContent, 'Acme');
+  for (const tag of ['EntityTypeChoiceChoice', 'EntityTypeChoiceChoiceOption2']) assert.equal(scratchDoc.documentElement.querySelector(tag), null);
+  assert.equal(read1.get('SampleEntityForm').unmatchedFields.length, 0, 'the tagged fixture reads with nothing unmatched');
+});
+
 test('targetNamespace is applied to the written document when the schema declares one', () => {
   const headerSchema = parser.parseGlobalElement('SampleHeader');
   const key = new FormInstanceKey('SampleHeader');

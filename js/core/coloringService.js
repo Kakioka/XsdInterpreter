@@ -233,6 +233,12 @@ function valueAt(ctx, path) {
   return ctx.state.fieldValues[path.toLowerCase()];
 }
 
+/** A leaf's value as coloring sees it: a `fixed` field can only ever hold its
+ *  fixed value, which the writer supplies (§22 invariant 31). */
+function leafValue(ctx, element, path) {
+  return element.fixedValue ?? valueAt(ctx, path);
+}
+
 function hasEnteredValueAt(ctx, path) {
   return hasEnteredValue(valueAt(ctx, path));
 }
@@ -240,7 +246,7 @@ function hasEnteredValueAt(ctx, path) {
 /** A leaf counts as complete when it holds a value that also passes its own
  *  facets — see departure (1) in the file header. */
 function isLeafComplete(ctx, element, path) {
-  const value = valueAt(ctx, path);
+  const value = leafValue(ctx, element, path);
   return !isEmpty(value) && isFieldValid(element, value);
 }
 
@@ -280,7 +286,7 @@ function walkNode(element, parentPath, active, ctx) {
 }
 
 function walkLeaf(element, path, active, ctx) {
-  const value = valueAt(ctx, path);
+  const value = leafValue(ctx, element, path);
 
   if (isEmpty(value)) {
     if (element.isRequired && active) {
@@ -471,7 +477,7 @@ function isActivated(ctx, element, path) {
 const anyValueVisitor = {
   radioGroup(rg, choicePath, ctx) {
     const { option } = selectedOption(ctx, rg, choicePath);
-    return !!option && walkSchema(option, choicePath, anyValueVisitor, ctx);
+    return !!option && hasBranchContent(ctx, option, choicePath);
   },
   // An existing instance counts on its own, even blank: the row exists
   // because somebody created it. See walkRepeating's instance comment.
@@ -482,6 +488,29 @@ const anyValueVisitor = {
 
 function hasAnyDescendantValue(ctx, element, path) {
   return element.children.some((c) => walkSchema(c, path, anyValueVisitor, ctx));
+}
+
+/** Has the user put anything under this node — a value, a picked branch with
+ *  content, a repeat row? What decides whether an optional section is written
+ *  (xmlWriter.js), so the writer and coloring's activation agree. */
+export function isEngaged(element, path, state) {
+  return hasAnyDescendantValue({ state }, element, path);
+}
+
+/**
+ * anyValueVisitor inside a branch the user picked, where a REQUIRED fixed field
+ * also counts: picking NonExpr (fixed="Non-Expiring") is the whole answer, and
+ * the writer supplies its value. Outside a picked branch a fixed value is never
+ * engagement — it would make its optional section impossible to leave out.
+ */
+const branchContentVisitor = {
+  ...anyValueVisitor,
+  leaf: (el, path, ctx) => (el.isRequired && el.fixedValue != null) || hasEnteredValueAt(ctx, path),
+  container: (el, path, ctx) => hasBranchContent(ctx, el, path),
+};
+
+function hasBranchContent(ctx, element, path) {
+  return element.children.some((c) => walkSchema(c, path, branchContentVisitor, ctx));
 }
 
 /** Prefix scan over the raw value map, for "does this radio branch hold data"
@@ -577,7 +606,7 @@ function isBranchComplete(ctx, option, choicePath) {
   return walkSchema(option, choicePath, {
     ...strictlyCompleteVisitor,
     repeating: (el, path, c) => everyInstanceComplete(c, el, path, allRequiredChildrenComplete),
-    container: (el, path, c) => allRequiredChildrenComplete(c, el, path) && hasAnyDescendantValue(c, el, path),
+    container: (el, path, c) => allRequiredChildrenComplete(c, el, path) && hasBranchContent(c, el, path),
   }, ctx);
 }
 
@@ -585,5 +614,8 @@ function isBranchComplete(ctx, option, choicePath) {
  *  the required ones. Only an OPTIONAL radio group in an inactive context asks
  *  for this much before it will read Green. */
 function isBranchStrictlyComplete(ctx, option, choicePath) {
-  return walkSchema(option, choicePath, strictlyCompleteVisitor, ctx);
+  return walkSchema(option, choicePath, {
+    ...strictlyCompleteVisitor,
+    container: (el, path, c) => allChildrenComplete(c, el, path) && hasBranchContent(c, el, path),
+  }, ctx);
 }

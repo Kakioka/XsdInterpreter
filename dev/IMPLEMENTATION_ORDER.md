@@ -538,16 +538,58 @@ was never opened in Excel. A missing `xs:include` target is silently fine in a c
 
 ---
 
-## Phase 10 — Unmodeled XSD constructs
+## Phase 10 — Unmodeled XSD constructs — **DONE**
 
-- Refresh `dev/PHASE9_DRYRUN_FINDINGS.md`'s summary table first (two of its twelve findings are
-  already fixed and it currently says otherwise).
-- **B C.2** — before hand-modeling the remaining ten findings one construct at a time, evaluate
-  a WASM XSD validator (libxml2/Xerces). Per the backlog, this is "the more general fix than
-  hand-modeling each construct" and is arguably the single most valuable item in that document
-  under the domain-agnostic goal — spike it before committing to more manual construct work.
-- **P 2.6** — whatever constructs remain unaddressed by C.2, scheduled against
-  `sample-schemas/SampleSchema/`.
+1. ~~Refresh `dev/PHASE9_DRYRUN_FINDINGS.md`'s summary table~~ — current, with #12–#14 added.
+2. ~~**B C.2**~~ — spiked, **not adopted** (user's decision: keep the no-dependency rule).
+3. ~~**P 2.6**~~ — the constructs the real set uses: `xs:union`/`xs:list`, plus what the spike found.
+
+**The spike.** `xmllint-wasm` (libxml2 in WASM) run headlessly from a scratch script, never added
+to the repo: load every `.xsd` of `sample-schemas/SampleSchema/`, fill every form of the N-11 and
+N-15 roots with `testDataFiller.generateValues` (once with each choice's first option, once with
+its last), write with `buildPacketXml`, validate; and once more with every form empty. ~110 ms a
+call. It found four bugs the hand-rolled validator is structurally blind to — it can only check
+what the parser models — and compiled neither fixture schema (both fixed but one, below). The
+real set uses only two of the ten open dry-run constructs, `xs:union` and `xs:list`, and
+references neither type.
+
+**Where it landed:**
+
+- **Choice-typed elements keep their tag** (#14). `isChoiceOnlyContainer` and `isTagless` are
+  deleted; the reader and writer test `isTransparent`. Spec §22 invariant 28 inverted, §10/§11
+  pseudocode amended; `SamplePacket.xml` gains its `<EntityTypeChoice>`/`<PaymentMethodChoice>`
+  tags (WALKTHROUGH already showed them).
+- **`fixed`** (#12): `SchemaElement.fixedValue` (parser); `writtenValue` (writer);
+  `leafValue`, `branchContentVisitor` (coloring); read-only `createFixedInput` (controlFactory);
+  skipped by the filler. Spec §2, §7, §9, §17, new invariant 31.
+- **Untouched optional sections are not written** (#13): the writer's container visitor asks
+  coloring's new `isEngaged` — the same test as activation. Spec §10, new invariant 32.
+- **`xs:union`/`xs:list`** (#4): `TypeLookupTable.unionEnumerations`; `xsdDataType` never leaks
+  a type name. Spec §2 "Facet inheritance", §25.
+- **Fixture schema**: two `xs:attribute`s moved after their `xs:sequence`. The `xs:all` nested in
+  `SampleHeader`'s `xs:sequence` is still invalid XSD, kept because it is the fixture's `xs:all`
+  case.
+- Tests: new `test/xsdConstructs.test.mjs`; a choice-tag test in `xml-roundtrip.test.mjs`.
+
+**Decisions taken:**
+
+- **Fixed values stay out of FormState.** Stored, they would count as engagement and activate
+  optional sections nobody touched. The exception is deliberate and narrow: inside a branch the
+  user *picked*, a required fixed field is that branch's content — every fixed element in the
+  real set marks a choice branch (`NonExpr fixed="Non-Expiring"`), and picking it is the answer.
+- **The control shows the fixed value as a placeholder** of a read-only input, so it reads as
+  automatic and needs no state.
+- **An optional fixed field is written only if a value was stored** — i.e. read from XML. The
+  real set's optional ones are `documentName`-style attributes documented "do not include".
+- **A union is a dropdown only when every member enumerates.** One open member and a closed list
+  would reject valid input.
+- **The skeleton rule reuses activation** rather than a new "has data" test, so the written XML
+  and Validate cannot disagree. A picked option and the form root are always written.
+
+**Not done:** the nine remaining dry-run constructs (none used by the real set). The UI change is
+one read-only input in `controlFactory.js`, not run in a browser — no harness covers it. Live
+`dev/phase*-check.html` harnesses were not re-run; they check paths, which did not change, and
+read the updated fixture.
 
 ---
 

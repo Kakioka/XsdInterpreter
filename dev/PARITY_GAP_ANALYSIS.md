@@ -429,8 +429,10 @@ Already inventoried with per-construct evidence in `dev/PHASE9_DRYRUN_FINDINGS.m
 twelve findings — #0 (directly-repeating elements) and #11 (`complexContent`/`extension`) —
 have since been **fixed**: `_finishComplexType` now sets `isRepeating` from the referencing
 particle's `maxOccurs`, and `_resolveEffectiveParticles`/`_resolveEffectiveAttributeEls` follow
-the base chain. **That document's summary table is stale and should be updated.** The remaining
-ten findings stand.
+the base chain. **Phase 10** (`dev/IMPLEMENTATION_ORDER.md`) fixed #4 (`xs:union`/`xs:list`) and
+found and fixed three more by validating real-schema output with libxml2: `fixed` values, empty
+skeletons of untouched optional sections, and choice-typed elements losing their tag. Nine stand,
+none used by the real schema set; the summary table there is current.
 
 These matter *more* for a domain-agnostic tool, not less: a tool that accepts arbitrary schemas
 cannot assume its input avoids the constructs it doesn't model. The spec's §25 now cites a real
@@ -605,9 +607,8 @@ backlog's own ordering. Kept here for the rationale.
 8. **2.2 (schema diff)** last. It is the largest single item (~2,100 LOC equivalent) and is
    wholly independent of the form editor; it also needs the `_sourceFile` flattener annotation
    built first.
-9. **2.6 / Phase 9 constructs**, scheduled against the large fixture set. Refresh
-   `dev/PHASE9_DRYRUN_FINDINGS.md`'s summary table first — two of its findings are already
-   fixed.
+9. ~~**2.6 / Phase 9 constructs.**~~ **Done as far as the real set needs** — see
+   `dev/IMPLEMENTATION_ORDER.md` Phase 10.
 
 ## Open question for the spec
 

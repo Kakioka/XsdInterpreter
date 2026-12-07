@@ -50,7 +50,7 @@ harness practicalities.
 4. `dev/PARITY_GAP_ANALYSIS.md` — known divergences from WPF. **Check before investigating a
    suspected bug in coloring, validation, packaging or search.**
 5. `dev/IMPROVEMENT_BACKLOG.md` — beyond-parity work; check before starting a Tier 1 item.
-6. `dev/PHASE9_DRYRUN_FINDINGS.md` — unmodeled XSD constructs (summary table stale: #0, #11 fixed).
+6. `dev/PHASE9_DRYRUN_FINDINGS.md` — unmodeled XSD constructs; nine open, none used by the real set.
 7. `dev/IMPLEMENTATION_ORDER.md` — merged execution order; check before picking what's next.
 
 → `dev/agent-guide/reference-implementation.md` when asked "what does the original do?"
@@ -84,12 +84,12 @@ folder of .xsd
 node's shape (radioGroup / repeating / attribute / leaf / container) and builds its path.
 `coloringService.js` (main walk and its completeness predicates), `xmlWriter.js`, `xmlReader.js`
 and `testDataFiller.js` are visitors over it. A new structural shape is recognized there, once.
-Still parallel, so still mirror them: the **XML-only** shapes (`isTagless`,
+Still parallel, so still mirror them: the **XML-only** shapes (`isTransparent`,
 `isRepeatingContentContainer`) in `xmlWriter.js` ↔ `xmlReader.js`'s visitors, and
 `formRenderer.js`, which keeps its own `kind` switch (it renders a childless GroupContainer as an
 empty fieldset, where `walkSchema` would call it a leaf). Shared predicates and path helpers
-(`isTransparent`, `isTagless`, `isLeafLike`, `isAttribute`, `isLeaf`,
-`isRepeatingContentContainer`, `isChoiceOnlyContainer`, `joinPath`, `hasPathPrefix`,
+(`isTransparent`, `isLeafLike`, `isAttribute`, `isLeaf`,
+`isRepeatingContentContainer`, `joinPath`, `hasPathPrefix`,
 `lastPathSegment`, `instancePath`, `instanceCount`, `resolveOption`) live in `js/core/parser.js` —
 add new ones there, not locally.
 `coloringService.analyzeForm` returns colors *and* completeness errors from one walk;
@@ -131,17 +131,20 @@ or the fixtures.
 
 ## Invariants
 
-`web-implementation-spec.md` §22 lists 30; read it before changing the write/read/coloring path.
+`web-implementation-spec.md` §22 lists 32; read it before changing the write/read/coloring path.
 Most often broken:
 
 - Transparent nodes (`isGeneratedWrapper`, `RadioGroup`, `SequenceContainer`) never emit an XML
-  tag, but their names still contribute path segments.
+  tag, but their names still contribute path segments. A *real* element whose type is a bare
+  `xs:choice` is not transparent: it has a tag.
 - A repeating content container's **own** name is the tag that repeats; its `…Entry` wrapper never
   appears in XML.
 - Purge state (`purgeValuesUnderPathPrefix`) *before* removing a repeating instance's DOM; snapshot
   for undo *before* purging.
 - `isValid` ≠ completeness: emptiness is completeness, format rules are validity.
-- Coloring and validation are **activation-gated** (§22 invariant 30) and share one walk.
+- Coloring and validation are **activation-gated** (§22 invariant 30) and share one walk; the
+  writer leaves out an untouched optional container by the same test (`isEngaged`, invariant 32).
+- A `fixed` value lives on `SchemaElement.fixedValue`, never in FormState (invariant 31).
 - Rebuild the colorable index on structural change only; color recompute is 50 ms debounced.
 - Undo history is cleared on schema load, root switch and XML load — not on form add/remove.
 

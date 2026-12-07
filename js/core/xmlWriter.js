@@ -8,7 +8,7 @@
 
 import {
   isAttribute,
-  isTagless,
+  isTransparent,
   isRepeatingContentContainer,
   joinPath,
   hasPathPrefix,
@@ -20,7 +20,7 @@ import {
   sortInstanceKeys,
 } from './parser.js';
 import { keyOf } from './formEngine.js';
-import { isEmpty } from './coloringService.js';
+import { isEmpty, isEngaged } from './coloringService.js';
 import { findInstanceIdAttribute, canHoldInstanceId } from './instanceIdentity.js';
 
 export function formatValue(value, schemaElement) {
@@ -32,6 +32,13 @@ export function formatValue(value, schemaElement) {
     return schemaElement.xsdDataType === 'xs:boolean' ? (value ? 'true' : 'false') : 'X';
   }
   return String(value).trim();
+}
+
+/** The value a field is written with: a `fixed` field always carries its fixed
+ *  value, and a required one is written even when nothing was stored. */
+function writtenValue(element, stored) {
+  if (element.fixedValue == null) return stored;
+  return element.isRequired || !isEmpty(stored) ? element.fixedValue : stored;
 }
 
 function hasDataUnder(pathPrefix, fieldValues) {
@@ -158,7 +165,7 @@ export function prettyPrintXml(xmlString) {
  */
 export function buildNodes(parentEl, schemaElement, state, path = '') {
   _doc = parentEl.ownerDocument; // same document buildPacketXml set; lets a caller pass its own
-  walkSchema(schemaElement, path, writeVisitor, parentEl, state);
+  walkSchema(schemaElement, path, writeVisitor, parentEl, state, true); // the form itself is always written
 }
 
 /** Visitor args: `(parentEl, state)` — the element this node's tags go into. */
@@ -190,13 +197,13 @@ const writeVisitor = {
   attribute() {}, // written by the parent's writeContainerBody
 
   leaf(element, path, parentEl, state) {
-    const value = state.fieldValues[path.toLowerCase()];
+    const value = writtenValue(element, state.fieldValues[path.toLowerCase()]);
     // The X/blank-enum checkbox idiom (see formatValue above) has no valid
     // "false" text to fall back on, so unchecked always means "omit the
     // element" — same as any other empty optional field — never an empty
     // <Field/>. A real xsd:boolean Checkbox is unaffected: isEmpty(false) is
     // false, so it keeps writing an explicit true/false either way.
-    const isUncheckedXEnum = element.kind === 'Checkbox' && element.xsdDataType !== 'xs:boolean' && value !== true;
+    const isUncheckedXEnum = element.kind === 'Checkbox' && element.xsdDataType !== 'xs:boolean' && element.fixedValue == null && value !== true;
     const noValue = isUncheckedXEnum || isEmpty(value);
     if (noValue && !element.isRequired) return; // omit optional empty
     const el = createElement(element.elementName);
@@ -204,7 +211,13 @@ const writeVisitor = {
     parentEl.appendChild(el);
   },
 
-  container(element, path, parentEl, state) {
+  /** `alwaysWrite`: the form root, or the option the user picked — never skipped. */
+  container(element, path, parentEl, state, alwaysWrite = false) {
+    // An optional section nobody touched is not written. Its required fields
+    // would go out empty and make the document invalid, while Validate —
+    // activation-gated (§22 invariant 30) — rightly says nothing about them.
+    if (!alwaysWrite && !element.isRequired && !isEngaged(element, path, state)) return;
+
     if (isRepeatingContentContainer(element)) {
       // The anonymous-repeating-sequence idiom: the outer container's tag
       // repeats once per entry, the Entry wrapper's never appears.
@@ -219,9 +232,10 @@ const writeVisitor = {
       return;
     }
 
-    // A choice-only container (e.g. EntityTypeChoice) or a non-repeating
-    // generated wrapper emits no tag; its name is still a path segment.
-    if (isTagless(element)) return writeChildren(parentEl, element, path, state);
+    // A non-repeating generated wrapper emits no tag; its name is still a path
+    // segment. A real element whose type is a bare xs:choice is NOT one: XSD
+    // gives every xs:element a tag (§22 invariant 28).
+    if (isTransparent(element)) return writeChildren(parentEl, element, path, state);
 
     const el = createElement(element.elementName);
     writeContainerBody(el, element, path, state);
@@ -236,7 +250,7 @@ function writeChildren(parentEl, schemaElement, path, state) {
 /** schemaElement's own attributes onto `el`, then its children into it. */
 function writeContainerBody(el, schemaElement, path, state) {
   for (const attr of schemaElement.children.filter(isAttribute)) {
-    const attrValue = state.fieldValues[joinPath(path, attr.elementName).toLowerCase()];
+    const attrValue = writtenValue(attr, state.fieldValues[joinPath(path, attr.elementName).toLowerCase()]);
     if (!isEmpty(attrValue)) el.setAttribute(attr.elementName, formatValue(attrValue, attr));
   }
   writeChildren(el, schemaElement, path, state);
@@ -253,5 +267,5 @@ function writeChoice(choiceElement, choicePath, parentEl, state) {
   const { option } = resolveOption(choiceElement, choicePath, selectedBranch);
   // The option wrapper emits no tag of its own, but its NAME is a path segment
   // (§8, §22 invariant 29) — walking it as a tagless container does both.
-  if (option) walkSchema(option, choicePath, writeVisitor, parentEl, state);
+  if (option) walkSchema(option, choicePath, writeVisitor, parentEl, state, true);
 }

@@ -139,6 +139,8 @@
     <EntityCode>AC9001</EntityCode>
 
     <!-- RadioGroup: EntityTypeChoice → Organization branch selected.
+         EntityTypeChoice is a real element, so its tag wraps the branch;
+         only the synthetic Choice/Option wrappers are tagless.
          The Organization branch fields (OrgLegalName, OrgType, OrgFoundedYear)
          are present. Individual branch fields are absent.
 
@@ -148,11 +150,13 @@
 
          (Exact synthetic path segment names depend on parser implementation —
           the walkthrough document maps these to the XSD constructs.) -->
-    <OrgLegalName>Acme Sample Corporation</OrgLegalName>
-    <!-- Dropdown (inline enumeration: Corporation, LLC, NonProfit, Partnership, SoleProprietorship) -->
-    <OrgType>Corporation</OrgType>
-    <!-- NumericInput (YearType), optional — present -->
-    <OrgFoundedYear>1998</OrgFoundedYear>
+    <EntityTypeChoice>
+      <OrgLegalName>Acme Sample Corporation</OrgLegalName>
+      <!-- Dropdown (inline enumeration: Corporation, LLC, NonProfit, Partnership, SoleProprietorship) -->
+      <OrgType>Corporation</OrgType>
+      <!-- NumericInput (YearType), optional — present -->
+      <OrgFoundedYear>1998</OrgFoundedYear>
+    </EntityTypeChoice>
 
     <!-- GroupContainer: AddressType with addressKind attribute -->
     <RegisteredAddress addressKind="Physical">
@@ -230,8 +234,10 @@
          RadioSelections:
            "SampleFinancialForm.PaymentMethodChoice.PaymentMethodChoiceChoice" →
            "...Option1" (Electronic branch) -->
-    <BankRoutingNumber>021000021</BankRoutingNumber>
-    <BankAccountNumber>123456789</BankAccountNumber>
+    <PaymentMethodChoice>
+      <BankRoutingNumber>021000021</BankRoutingNumber>
+      <BankAccountNumber>123456789</BankAccountNumber>
+    </PaymentMethodChoice>
 
     <!-- SequenceContainer: LineItems with 2 entries.
          RepeatingInstanceCounts["LineItems"] = 2.

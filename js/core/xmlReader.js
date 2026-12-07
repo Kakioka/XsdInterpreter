@@ -5,7 +5,7 @@
 //
 // Pure logic beyond DOMParser (a browser global, not app-specific DOM rendering).
 
-import { isAttribute, isTagless, isRepeatingContentContainer, joinPath, walkSchema, instancePath, findSectionAncestry } from './parser.js';
+import { isAttribute, isTransparent, isRepeatingContentContainer, joinPath, walkSchema, instancePath, findSectionAncestry } from './parser.js';
 import { FormInstanceKey, createEmptyFormState } from './formEngine.js';
 import { findInstanceIdAttribute, assignInstanceIds } from './instanceIdentity.js';
 
@@ -26,15 +26,15 @@ export function parseValue(rawText, schemaElement) {
 /**
  * The set of XML tag names that could legitimately appear as a DIRECT child for
  * a given list of schema children — used only for unmatched-field detection.
- * A tagless child (a RadioGroup and its options, a choice-only container, a
- * synthetic Entry wrapper — see isTagless) contributes its own children's
+ * A tagless child (a RadioGroup and its options, a
+ * synthetic Entry wrapper — see isTransparent) contributes its own children's
  * possible tags instead, recursively.
  */
 function possibleDirectChildTagNames(children) {
   const names = new Set();
   for (const child of children) {
     if (isAttribute(child)) continue;
-    if (isTagless(child)) for (const name of possibleDirectChildTagNames(child.children)) names.add(name);
+    if (isTransparent(child)) for (const name of possibleDirectChildTagNames(child.children)) names.add(name);
     else names.add(child.elementName.toLowerCase());
   }
   return names;
@@ -198,9 +198,9 @@ const readVisitor = {
       instances.forEach((inst, i) => readChildren(inst, entry, instancePath(entryPath, i), state));
       return;
     }
-    // Choice-only container or non-repeating generated wrapper: no tag, so
-    // its children are looked up in xmlEl itself; the path still gains its name.
-    if (isTagless(element)) return readChildren(xmlEl, element, path, state);
+    // Non-repeating generated wrapper: no tag, so its children are looked up
+    // in xmlEl itself; the path still gains its name.
+    if (isTransparent(element)) return readChildren(xmlEl, element, path, state);
     const childEl = xmlEl.querySelector(`:scope > ${element.elementName}`);
     if (childEl) walkContainerBody(childEl, element, path, state);
   },

@@ -9,12 +9,12 @@ one extra construct found along the way, as synthetic XSD/XML fixtures run throu
 every finding below is demonstrated empirically (open the harness via a local server and read
 the pass/fail rows), not just inferred from reading the source.
 
-**Nothing here has been fixed.** Per §25's own framing and the parser's inline comments (e.g.
-`getStructuralContainer`'s note in `js/core/parser.js`), the right shape for handling several
-of these constructs depends on how a real schema actually uses them — guessing now risks
-building the wrong abstraction. This is the punch list for the day a real schema arrives, now
-backed by concrete evidence of what happens today instead of just a checklist of construct
-names.
+**Status (Phase 10 of `dev/IMPLEMENTATION_ORDER.md`):** #0, #4 and #11 are fixed, and #12–#14
+were added and fixed — found by validating this app's output for the real schema set in
+`sample-schemas/SampleSchema/` with libxml2 (a scratch spike; the validator was not adopted, see
+the Phase 10 notes there). The summary table below is current. The other nine findings stand,
+deferred on purpose: **none of them is used by any element in the real schema set**, so each
+waits for a schema that needs it, when the right shape can be read off real usage.
 
 Open `dev/phase9-check.html` via a local server (Live Server or equivalent) to run the harness
 live and see each finding's evidence.
@@ -97,6 +97,12 @@ crash, no warning, just quietly loses all type semantics. A secondary, sharper b
 type name (e.g. `"FlexType"`) leaks into `xsdDataType` unresolved, breaking the otherwise
 universal invariant that `xsdDataType` is always an `xs:`-prefixed primitive.
 
+**Fixed** (Phase 10): A union whose every member enumerates is one `Dropdown` of all their values (the real set's
+`AllCountriesType`: `CountryType` plus the literal `US`); anything else is a `TextInput`, and
+`xsdDataType` is always a built-in — `xs:string` for a union, a list or an unresolvable name
+(`TypeLookupTable.unionEnumerations`, `_finishSimpleType`; spec §2 "Facet inheritance").
+Membership in an open union and list item types are still not validated.
+
 ### 5. Identity constraints: `xs:key` / `xs:unique` / `xs:keyref` (§25 bullet 2)
 
 Confirmed harmless to parse (they're siblings of `xs:complexType` under an `xs:element`, never
@@ -163,25 +169,70 @@ field and attribute are silently absent from the parsed tree, with nothing hinti
 missing data — this is a real inheritance chain silently truncated to one level, still
 un-followed even for a chain of depth 1.
 
+**Fixed** (before Phase 10): `_resolveEffectiveParticles`/`_resolveEffectiveAttributeEls` follow
+the base chain. #0 was fixed at the same time: `_finishComplexType` sets `isRepeating` from the
+referencing particle's `maxOccurs`.
+
+### 12. `fixed` values on form fields (found in Phase 10) — fixed
+
+Only the packet root's `fixed` attributes were modeled. A form-level one (`documentName
+fixed="IRSW2"`, `NonExpr fixed="Non-Expiring"` — about 50 in the real set) rendered as a free
+text field, so whatever was typed made the output invalid. Now `SchemaElement.fixedValue`: the
+writer always writes it, the control is read-only, coloring counts it complete, the filler skips
+it — and it is never stored in FormState (spec §22 invariant 31). Every fixed *element* in the
+real set marks a choice branch, so inside a picked branch a required fixed field counts as the
+branch's content.
+
+### 13. Untouched optional sections written as empty skeletons (found in Phase 10) — fixed
+
+Required-but-empty fields are always written (WALKTHROUGH item 25), and a container was written
+whenever it had any child — so every optional section the user never opened went out as
+`<TrustedCustomer><CCBillingAddr><AddressLine1Txt/></CCBillingAddr></TrustedCustomer>`, invalid,
+while Validate (activation-gated) rightly said nothing. Saving an empty N-11 packet produced 133
+libxml2 errors; now 102, every one a required field of a required section, which Validate does
+report. The writer now uses coloring's own activation test (`isEngaged`; spec §22 invariant 32).
+
+### 14. A real element whose type is a bare `xs:choice` lost its tag (found in Phase 10) — fixed
+
+`isChoiceOnlyContainer` made such an element tagless, on the strength of `SamplePacket.xml` —
+which was itself invalid against its schema. Fifteen elements in the real set
+(`PrimDrvrLcnsOrStateIssdIdGrp`, `SignatureOption`, `IPAddress`, …) were written invalid. The
+helper is gone; only the synthetic `…Choice`/`…OptionN` wrappers are tagless (spec §22
+invariant 28). `SamplePacket.xml` now carries the `<EntityTypeChoice>`/`<PaymentMethodChoice>`
+tags.
+
+### Fixture schema validity
+
+libxml2 also refused to compile the fixture schema itself: `AddressType` and `SampleEventLog`
+declared an `xs:attribute` before their `xs:sequence` (moved after it). One invalid construct
+remains on purpose: `SampleHeader` nests an `xs:all` inside an `xs:sequence` (XSD allows `xs:all`
+only as a whole content model) to exercise the parser's `xs:all` handling; fixing it means
+restructuring that fixture and its walkthrough entries.
+
 ---
 
 ## Summary table
 
 | # | Construct | §25 ref | Confirmed behavior | Severity if present in real schema |
 |---|---|---|---|---|
-| 0 | Directly-repeating element (no seq wrapper) | — (found here) | Only first occurrence read; only one ever written | High |
+| 0 | Directly-repeating element (no seq wrapper) | — (found here) | **Fixed** | — |
 | 1 | `attributeFormDefault="qualified"` | bullet 1 | Attributes silently unread/unwritten | High |
 | 2 | `xsi:schemaLocation` on output | bullet 1 | Never emitted | Low–Medium (verify need) |
 | 3 | Multi-namespace packet | bullet 1 | Second namespace discarded; output mis-namespaced | High |
-| 4 | `xs:union` / `xs:list` | bullet 2 | Degrades to unlabeled, unvalidated TextInput | Medium |
+| 4 | `xs:union` / `xs:list` | bullet 2 | **Fixed** (Phase 10); open-union / list items unvalidated | Low |
 | 5 | `xs:key`/`xs:unique`/`xs:keyref` | bullet 2 | Ignored; duplicates pass validation | Medium |
 | 6 | `substitutionGroup` | bullet 2 | Member tags flagged as false-positive "unmatched" | Medium–High |
 | 7 | `xs:any`/`xs:anyAttribute` | bullet 2 | Wildcard content flagged as false-positive "unmatched" | Medium–High |
 | 8 | Mixed content | bullet 2 | Interspersed text permanently lost, even round-trip | Medium |
 | 9 | `xsi:nil` | bullet 2 | Indistinguishable from empty; never preserved | Low–Medium |
 | 10 | `xs:redefine` | bullet 2 | Redefined file never merged; type silently unresolved | High (if used) |
-| 11 | `xs:complexContent`/`xs:extension` | bullet 2 | Base type's fields/attributes silently dropped | High (if used) |
+| 11 | `xs:complexContent`/`xs:extension` | bullet 2 | **Fixed** | — |
+| 12 | `fixed` on form fields | — (Phase 10) | **Fixed** | — |
+| 13 | Untouched optional section written as empty skeleton | — (Phase 10) | **Fixed** | — |
+| 14 | Element typed by a bare `xs:choice` written without its tag | — (Phase 10) | **Fixed** | — |
 
-None of this blocks anything — the tool still works correctly against the sample schema set,
-which uses none of these constructs. This is the concrete evidence to work from the moment a
+Of the open rows, none is used by any element in `sample-schemas/SampleSchema/` (checked by
+grep in Phase 10; its one `xs:union` and one `xs:list` type were never referenced either). The
+filled N-11 and N-15 packets the test-data filler produces, with either the first or the last
+option of every choice picked, all pass libxml2 validation. This is the concrete evidence to work from the moment a
 real schema is available, replacing guesswork with "here's exactly what breaks and why."

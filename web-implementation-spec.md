@@ -63,7 +63,7 @@ All models are plain JavaScript objects. Use JSDoc comments for type documentati
  * @property {string}   documentation       — tooltip/help text
  * @property {string}   lineNumber          — display-only, never emitted to XML
  * @property {string}   kind                — see ElementKind
- * @property {string}   xsdDataType         — e.g. 'xs:string', 'xs:date'
+ * @property {string}   xsdDataType         — always a built-in, e.g. 'xs:string', 'xs:date'
  * @property {string}   originalTypeName    — before base resolution
  * @property {boolean}  isRequired
  * @property {number}   minOccurs
@@ -76,6 +76,9 @@ All models are plain JavaScript objects. Use JSDoc comments for type documentati
  * @property {boolean}  isInstanceIdSource  — true for the one attribute (§4
  *                                             "Instance-id source") that supplies
  *                                             FormInstanceKey.instanceId for a repeatable form
+ * @property {string|null} fixedValue       — the XSD `fixed` value, or null. Never stored in
+ *                                             FormState: the writer and coloring read it
+ *                                             from here (§22 invariant 31)
  * @property {EnumerationOption[]} enumerationValues
  * @property {ValidationRule[]}   validationRules
  * @property {SchemaElement[]}    children
@@ -180,6 +183,8 @@ A simple type's rules come from its **whole restriction chain**: the element's o
 - Every facet is inherited unless a more-derived step restates it, and the restated one replaces it (a valid schema may only tighten, so the derived value is the one that binds). `minInclusive` and `minExclusive` are different facets; both apply.
 - **Patterns accumulate instead.** A value must match a pattern from every step, so each step contributes its own `pattern` rule and validation ANDs them. Several `pattern` facets within *one* step are alternatives, so they become a single rule `(p1)|(p2)`.
 - `enumerationValues` come from the most-derived step that has any — a restriction that only adds, say, `maxLength` keeps its base's enumeration (and so stays a `Dropdown`).
+- **Where the chain stops at an `xs:union`** and no step has enumerations, the union supplies them if *every* member enumerates (`TypeLookupTable.unionEnumerations`, members from `memberTypes` then inline types, nested unions followed, duplicates dropped): "CountryType or the literal US" becomes one `Dropdown`. If any member is open-ended — a built-in, an unknown name, an unenumerated restriction, an `xs:list` — there are none, since a closed list would reject valid input. An `xs:list` is a plain `TextInput`.
+- `xsdDataType` is always a built-in: a chain that ends at a union, a list or an unresolvable name is `xs:string`, never that type's own name.
 - **Nothing is inferred from the built-in type itself.** An `xs:positiveInteger` with no `minInclusive` facet gets no min rule; enforcing a bound the schema author chose not to state is not this tool's call.
 
 Rules are ordered most-derived step first, source order within a step. When no step has `maxLength` or `length`, the parser appends one more rule, `{kind: 'maxLength', value, derived: true}` (`facets.deriveMaxLengthFromPattern`): since the per-step patterns are ANDed, the tightest bounded one sets it, and an unbounded step (any `*`, `+` or `{n,}`) constrains nothing. It is appended **last**, so a value failing a pattern reports the pattern's message rather than the length. The derivation may over-estimate on unusual syntax but must never under-estimate: the value becomes a hard `maxlength` (§7), and too small a figure would stop the user typing a value the schema accepts.
@@ -578,6 +583,9 @@ function buildLeafControl(element, depth) {
 
 ```js
 function create(element) {
+  // A `fixed` field has one value, which the writer supplies: a read-only text
+  // input with that value as its placeholder, so FormState stays empty (§22 invariant 31).
+  if (element.fixedValue != null) return createFixedInput(element);
   switch (element.kind) {
     case 'TextInput':    return createTextInput(element);
     case 'NumericInput': return createNumberInput(element);
@@ -836,14 +844,14 @@ radioGroupColor(group, choicePath, parentIsActiveOrRequired):
   if no selection: return (group.isRequired and parentIsActiveOrRequired) ? 'Red' : 'Yellow'
 
   complete = allRequiredChildrenComplete(option, optionPath)
-             and hasAnyDescendantValue(option, optionPath)
+             and hasBranchContent(option, optionPath)
   if group.isRequired or parentIsActiveOrRequired:
     return complete ? 'Green' : 'Red'          // same "required covered" bar as a required container
   if complete and allChildrenComplete(option, optionPath): return 'Green'
   return complete ? 'Yellow' : 'Red'
 ```
 
-The "something in the branch actually has a value" half of `complete` is what stops a branch of nothing but empty optional fields from turning a required radio group Green the instant a button is clicked.
+The "something in the branch actually has a value" half of `complete` is what stops a branch of nothing but empty optional fields from turning a required radio group Green the instant a button is clicked. Inside a picked branch a **required `fixed` field counts as content** (`hasBranchContent`): picking `NonExpr fixed="Non-Expiring"` is the whole answer, and the writer supplies the value. Everywhere else a fixed value is complete (`isLeafComplete` reads `fixedValue ?? stored`) but never engagement, so it cannot activate an optional container.
 
 The selected branch's own wrapper is then colored in its own right, at `joinPath(choicePath, option.elementName)` (§22 invariant 29) and always in an active context — `js/ui/coloring.js` paints it on `.branch-content[data-path]`. The wrapper is optional (the parser builds every `OptionN` with `isRequired: false`), so the strict ladder applies to it: an unfilled optional field inside the branch holds the *wrapper* at Yellow even while the *group* reads Green.
 
@@ -923,21 +931,6 @@ function isRepeatingContentContainer(el) {
   return kids.length === 1 && kids[0].isRepeating && kids[0].isGeneratedWrapper;
 }
 
-// The choice-analogue of isRepeatingContentContainer: a named element whose
-// entire content model is a single bare xs:choice (e.g. EntityTypeChoice,
-// PaymentMethodChoice — declared only to host the choice, no sibling fields of
-// its own). Confirmed against sample-schemas/SamplePacket.xml: OrgLegalName,
-// BankRoutingNumber, etc. appear directly under the GRANDPARENT element — there
-// is no <EntityTypeChoice>/<PaymentMethodChoice> wrapper tag anywhere in that
-// file. The outer element's name still contributes a path segment for
-// FormEngine/UI purposes (its elementPath is computed the same as any other
-// node — see §4), exactly like isRepeatingContentContainer's Entry wrapper
-// contributes a path segment while never becoming an XML tag itself.
-function isChoiceOnlyContainer(el) {
-  const kids = structuralChildren(el);
-  return kids.length === 1 && kids[0].kind === 'RadioGroup';
-}
-
 function joinPath(prefix, name) { return prefix ? prefix + '.' + name : name; }  // see §8
 ```
 
@@ -1004,15 +997,6 @@ function buildNodes(parentEl, schemaElement, state, path = ''):
       parentEl.appendChild(el)
     return
 
-  if (isChoiceOnlyContainer(schemaElement)):
-    // A named element whose entire content model is a bare xs:choice (e.g.
-    // EntityTypeChoice) never emits its own tag either — confirmed against
-    // SamplePacket.xml, which has no <EntityTypeChoice> wrapper anywhere.
-    // Its name still becomes a path segment for the RadioGroup child.
-    const radioGroup = schemaElement.children.find(c => !isAttribute(c))
-    buildChoiceNodes(parentEl, radioGroup, state, joinPath(path, schemaElement.elementName))
-    return
-
   if (isTransparent(schemaElement)):   // generated wrappers with no special handling above
     for each child in schemaElement.children:
       buildNodes(parentEl, child, state, path)
@@ -1023,22 +1007,33 @@ function buildNodes(parentEl, schemaElement, state, path = ''):
   const currentPath = joinPath(path, schemaElement.elementName)
 
   if (isLeaf(schemaElement)):
-    const value = state.fieldValues[currentPath.toLowerCase()]
+    const value = writtenValue(schemaElement, state.fieldValues[currentPath.toLowerCase()])
     if (isEmpty(value) and !schemaElement.isRequired): return  // omit optional empty
     el = createElement(schemaElement.elementName)
     if (!isEmpty(value)): el.textContent = formatValue(value, schemaElement)
     parentEl.appendChild(el)
     return
 
-  // Container
+  // Container. An OPTIONAL one nobody engaged with (coloring's activation test:
+  // an entered value, a picked branch with content, a repeat row — `isEngaged`)
+  // is not written at all: its required fields would go out empty and make the
+  // document invalid, while Validate, activation-gated, says nothing about them
+  // (§22 invariant 32). The form root and a picked choice option are exempt.
+  if (!schemaElement.isRequired && !isEngaged(schemaElement, currentPath, state)): return
   el = createElement(schemaElement.elementName)
   for each attr of schemaElement.children.filter(isAttribute):
-    const attrValue = state.fieldValues[joinPath(currentPath, attr.elementName).toLowerCase()]
+    const attrValue = writtenValue(attr, state.fieldValues[joinPath(currentPath, attr.elementName).toLowerCase()])
     if (!isEmpty(attrValue)): el.setAttribute(attr.elementName, formatValue(attrValue, attr))
   for each child of schemaElement.children.filter(c => !isAttribute(c)):
     buildNodes(el, child, state, currentPath)
   if (el.children.length > 0 || el.attributes.length > 0 || schemaElement.isRequired):
     parentEl.appendChild(el)
+
+// A `fixed` field always carries its fixed value; a required one is written even
+// with nothing stored (§22 invariant 31).
+function writtenValue(element, stored):
+  if (element.fixedValue == null): return stored
+  return (element.isRequired || !isEmpty(stored)) ? element.fixedValue : stored
 ```
 
 ### Choice (Radio) Branch Writing
@@ -1141,21 +1136,15 @@ function walkContainerBody(xmlEl, schemaElement, currentPath, state):
 
 // The set of XML tag names that could legitimately appear as a DIRECT child for
 // a list of schema children. NOT simply each child's own elementName: a bare
-// RadioGroup, or an isChoiceOnlyContainer wrapping one (e.g. EntityTypeChoice),
-// never appears as a tag itself — every one of ITS options' descendant leaf
-// names is a possible direct child instead, recursively (a branch can itself
-// contain a nested choice-only container, e.g. IdTypeChoice inside
-// EntityTypeChoice's Individual branch). Without this, a flat name comparison
-// would falsely flag OrgLegalName/OrgType/etc. as unmatched fields, since
-// EntityTypeChoice's own name is the only one actually listed among
-// SampleEntityForm's schema children, and it never appears as a tag.
+// RadioGroup (e.g. EntityTypeChoiceChoice) never appears as a tag itself —
+// every one of ITS options' descendant names is a possible direct child
+// instead, recursively. The real element hosting the choice (EntityTypeChoice)
+// is an ordinary tag (§22 invariant 28).
 function possibleDirectChildTagNames(children):
   const names = new Set()
   for each child of children:
     if (isAttribute(child)): continue
-    const radioGroup = child.kind === 'RadioGroup' ? child
-      : isChoiceOnlyContainer(child) ? child.children.find(c => !isAttribute(c))
-      : null
+    const radioGroup = child.kind === 'RadioGroup' ? child : null
     if (radioGroup):
       for each option of radioGroup.children:
         for each name of possibleDirectChildTagNames(option.children):
@@ -1194,15 +1183,6 @@ function walkElement(xmlEl, schemaElement, path, state):
         walkElement(inst, grandchild, entryPath + '[' + i + ']', state)
     return
 
-  if (isChoiceOnlyContainer(schemaElement)):
-    // A named element whose entire content model is a bare xs:choice (e.g.
-    // EntityTypeChoice) never appears as an XML tag either. xmlEl stays the
-    // same (its RadioGroup child's branch fields are direct children of xmlEl,
-    // not of a wrapper); only the path gains this element's name as a segment.
-    const radioGroup = schemaElement.children.find(c => !isAttribute(c))
-    walkElement(xmlEl, radioGroup, joinPath(path, schemaElement.elementName), state)
-    return
-
   if (isTransparent(schemaElement)):   // defensive fallback; no current construct reaches this
     for each child of schemaElement.children:
       walkElement(xmlEl, child, path, state)
@@ -1227,7 +1207,7 @@ function walkElement(xmlEl, schemaElement, path, state):
 
 ### Unmatched Fields
 
-`walkContainerBody` compares each XML element's actual DOM children against `possibleDirectChildTagNames` (not a flat name list — see above, needed because choice-only containers contribute their branches' leaf names instead of their own) and pushes anything it can't match onto `state.unmatchedFields` (see the `UnmatchedXmlField` typedef in §2) — for example `<UnknownLegacyField>` inside `<SampleHeader>` with no corresponding schema child. Loading continues; nothing aborts on an unmatched element. After load completes, collect `unmatchedFields` across all loaded forms and report them to the user in a modal, shown once the loading overlay is down: a table of form (with instance id for a repeatable form), dot-path and value, in document order and sortable by any column, with a copy-as-TSV button. It says the elements were skipped and will not be in a saved file. They also appear in the validation panel as `kind: 'unmatched'` (§16).
+`walkContainerBody` compares each XML element's actual DOM children against `possibleDirectChildTagNames` (not a flat name list — see above, needed because a RadioGroup contributes its branches' names instead of its own) and pushes anything it can't match onto `state.unmatchedFields` (see the `UnmatchedXmlField` typedef in §2) — for example `<UnknownLegacyField>` inside `<SampleHeader>` with no corresponding schema child. Loading continues; nothing aborts on an unmatched element. After load completes, collect `unmatchedFields` across all loaded forms and report them to the user in a modal, shown once the loading overlay is down: a table of form (with instance id for a repeatable form), dot-path and value, in document order and sortable by any column, with a copy-as-TSV button. It says the elements were skipped and will not be in a saved file. They also appear in the validation panel as `kind: 'unmatched'` (§16).
 
 ---
 
@@ -1872,7 +1852,7 @@ The error kinds `analyzeForm` emits, and what gates each:
 
 Occurrence bounds are checked against the **repeating node itself** — for the anonymous-repeating-sequence idiom that is the synthetic `…Entry` wrapper, whose `minOccurs`/`maxOccurs` come from the `xs:sequence` particle, not from the outer named element. Those are two independent numbers (`PriorNameList` is `minOccurs="0"` while its inner sequence defaults to `minOccurs="1"`), and reconciling them is a deliberately open question — see `parser.js`'s note on `_parseSequenceGroup`.
 
-**Scope caveat:** this validates every construct the parser (§4) models — element/attribute presence, occurrence bounds, single-branch choice selection, and every extracted `ValidationRule` facet. It does **not** implement generic W3C XML Schema features the parser doesn't model: `xs:union`/`xs:list` simple types, identity constraints (`xs:key`/`xs:unique`/`xs:keyref`), substitution groups, wildcards (`xs:any`/`xs:anyAttribute`), mixed content, or `xsi:nil`. See the MeF Compatibility Checklist (near the end of this document) — if a real schema turns out to use any of these, the parser needs to be extended first, since this validator can only be as complete as the tree it walks.
+**Scope caveat:** this validates every construct the parser (§4) models — element/attribute presence, occurrence bounds, single-branch choice selection, and every extracted `ValidationRule` facet. It does **not** implement generic W3C XML Schema features the parser doesn't model: membership in a non-enumerated `xs:union` or an `xs:list`, identity constraints (`xs:key`/`xs:unique`/`xs:keyref`), substitution groups, wildcards (`xs:any`/`xs:anyAttribute`), mixed content, or `xsi:nil`. See the MeF Compatibility Checklist (near the end of this document) — if a real schema turns out to use any of these, the parser needs to be extended first, since this validator can only be as complete as the tree it walks.
 
 ### Validation Panel
 
@@ -1906,6 +1886,8 @@ function generateValues(element, options = {}) {
 ```
 
 ### Per-Kind Value Generation
+
+A `fixed` field gets no value: the writer supplies it (§22 invariant 31).
 
 - `TextInput`: Generate a value based on the element name (e.g., name-containing elements get "TESTNAME", address gets "123 TEST ST"). If a `pattern` ValidationRule exists, generate a matching string. Either way, clamp to the length bounds §7 derives (`length` counts as both a min and a max); when padding up to a minimum, use a character every `pattern` rule still accepts (the generator emits a quantifier's lower bound, so `[0-9]*` alone yields `''`), falling back to `X`.
 - `NumericInput`: Use the lower bound §7 derives (`minInclusive`, or `minExclusive` nudged one inward) if present, else `1`.
@@ -2234,11 +2216,15 @@ These rules are critical for correctness. Violating them produces incorrect XML 
 
 27. **`radioSelections` keys carry whatever indices are already in scope at the point they're recorded — there is no separate "bare" form and no index-stripping step.** A radio group nested inside `SomeList[1]` is keyed `SomeList[1].SomeChoice`; the writer, reader, and renderer all compare selections using this same fully-resolved path (§8).
 
-28. **A named element whose entire content model is a bare `xs:choice` never emits its own XML tag either** (`isChoiceOnlyContainer`, §10) — confirmed against `sample-schemas/SamplePacket.xml`, which has no `<EntityTypeChoice>` or `<PaymentMethodChoice>` wrapper anywhere despite both being real, non-generated elements in the schema. Its name still contributes a path segment (its `elementPath` is computed the same as any other node), exactly like the repeating Entry wrapper (invariant 25) contributes a path segment without ever becoming a tag.
+28. **A named element whose entire content model is a bare `xs:choice` emits its own XML tag, like any container.** Only the synthetic `…Choice` RadioGroup and its `…OptionN` wrappers are tagless. (An earlier version of this spec dropped the tag — the deleted `isChoiceOnlyContainer` — on the strength of `SamplePacket.xml`, which was itself invalid against its schema. Validating real-schema output with libxml2 showed 15 elements in `sample-schemas/SampleSchema/` written invalid that way, e.g. `PrimDrvrLcnsOrStateIssdIdGrp`, `SignatureOption`.)
 
 29. **A choice option wrapper's name still contributes a path segment to its children's field keys, even though it emits no XML tag.** `buildChoiceNodes`/`walkElement`'s RadioGroup branch must recurse with `joinPath(choicePath, selectedOption.elementName)`, not `choicePath` alone — the latter was a bug in an earlier draft of this spec that silently broke every field inside any selected radio branch, since `parser.js` builds each such leaf's `elementPath` through the option and `formRenderer` registers controls at `elementPath` (§8 already said as much: "Synthetic segments ARE included in paths" explicitly lists `OptionN`).
 
 30. **Coloring and validation are activation-gated, and never contradict each other.** Both come out of one walk (§9 `analyzeForm`) that threads `parentIsActiveOrRequired` from the form root down. A required-but-empty field in an inactive subtree colors Yellow and reports nothing; the same field in an active subtree colors Red and reports a completeness error. Two corollaries that are easy to get wrong: a **container-shaped node is never Green on emptiness alone** (a required repeating section with zero instances is Red when active, Yellow otherwise — never Green), and an **explicit radio selection or an existing repeating instance is itself activation**, so a branch the user picked and a row the user added both demand their required fields in both outputs.
+
+31. **A `fixed` value is never stored in FormState.** It lives on `SchemaElement.fixedValue`: the writer always writes it in place of anything stored, and writes a required fixed field with nothing stored at all; coloring reads `fixedValue ?? stored`; the control is read-only; the filler skips it. An optional fixed field is written only if a value was stored (read from XML). Keeping it out of state is what keeps it from counting as engagement (see §9 "Radio branch coloring" for the one place it does).
+
+32. **An untouched optional container is not written** (§10). "Untouched" is coloring's own activation test (`isEngaged`), so the XML and Validate agree: what Validate stays silent about never reaches the document. Required fields inside a written container still go out empty (WALKTHROUGH item 25).
 
 ---
 
@@ -2312,7 +2298,8 @@ This tool is intended for real IRS/state MeF submissions, but no actual state or
   - Does the schema (or the submission channel) expect `xsi:schemaLocation` on the output root? Not currently emitted.
   - Do federal and state schemas in the same packet ever mix multiple namespaces in one instance document? Not currently modeled — §10/§11 assume one `targetNamespace` per packet.
 - **Constructs not modeled by the parser** (§4), and therefore invisible to `validateSchema` (§16) even though they're common in large real-world government schemas:
-  - `xs:union` / `xs:list` simple types
+  - ~~`xs:union` / `xs:list` simple types~~ — **resolved** (Phase 10): a union of enumerations is one `Dropdown`; anything else is a `TextInput` with `xsdDataType` `xs:string` (§2 "Facet inheritance"). Membership in an open union and list item types are not validated.
+  - ~~`fixed` values~~ — **resolved** (Phase 10), used ~50 times in the real set (§22 invariant 31)
   - Identity constraints: `xs:key`, `xs:unique`, `xs:keyref`
   - Substitution groups (`substitutionGroup="..."`)
   - Wildcards: `xs:any`, `xs:anyAttribute`

@@ -953,6 +953,6 @@ Use this as a test checklist when verifying an implementation against the sample
 | 22 | DecimalInput + range rules | PercentType, PositiveAmountType | TaxRate=8.25 | Decimal input; out-of-range triggers error |
 | 23 | NumericInput + range rules | CountType, YearType | TaxYear=2024, ItemCount=2 | Integer input; range validation |
 | 24 | Optional field omission | StreetLine2, EmailAddress, etc. | Multiple absent optionals | Fields blank; no error; XML omits them |
-| 25 | Required empty field → XML emitted | Any required field cleared | — | Empty required element still appears in XML |
+| 25 | Required empty field → XML emitted | Any required field cleared | — | Empty required element still appears in XML — inside a section that is written at all: an optional section nobody touched is left out whole (spec §22 invariant 32) |
 | 26 | Undo across form switch | — | — | Undo after switching forms restores correct form |
 | 27 | Round-trip | All forms | SamplePacket.xml | Save → reload produces identical values |
