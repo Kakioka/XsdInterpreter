@@ -434,6 +434,26 @@ body.resizing-splitter * {
   font-size: 12px;
 }
 
+/* C.5 — app.js showRecentSchemas */
+#recent-schemas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+#recent-schemas[hidden] {
+  display: none;
+}
+
+/* C.6 — toolbar.js wireSchemaDrop, while a file is dragged over the page */
+body.schema-drop-target #form-area {
+  outline: 3px dashed var(--accent-color);
+  outline-offset: -6px;
+}
+
 /* -------------------------------------------------------- Form rendering */
 
 fieldset.group-container {

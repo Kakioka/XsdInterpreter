@@ -24,6 +24,10 @@ import {
   deleteAllSnapshots,
   pruneSnapshots,
   migrateLegacyCounts,
+  listRecentSchemas,
+  addRecentSchema,
+  deleteRecentSchema,
+  deleteAllRecentSchemas,
 } from '../js/core/autosaveStore.js';
 import { FormEngine, FormInstanceKey, keyOf } from '../js/core/formEngine.js';
 
@@ -137,6 +141,12 @@ test('with no IndexedDB, every persistence call resolves harmlessly instead of t
   assert.equal(await pruneSnapshots(), 0);
   await assert.doesNotReject(deleteSnapshot('k'));
   await assert.doesNotReject(deleteAllSnapshots());
+
+  // C.5 recent schema folders share the database and the contract.
+  assert.deepEqual(await listRecentSchemas(), []);
+  assert.equal(await addRecentSchema({ name: 'schemas', isSameEntry: async () => false }), false);
+  await assert.doesNotReject(deleteRecentSchema('id'));
+  await assert.doesNotReject(deleteAllRecentSchemas());
 });
 
 test('migrateLegacyCounts re-keys pre-Phase-7 bare-name counts onto the paths their rows sit under', () => {

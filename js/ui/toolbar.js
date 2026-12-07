@@ -41,17 +41,29 @@ async function walkDirectoryForXsd(dirHandle, relativePath, map) {
 }
 
 /**
- * @returns {Promise<{fileTextMap: Map<string,string>, folderName: string|null}>}
- *   path (relative to the chosen folder) → text, .xsd files only; and the
- *   chosen folder's own name, for the §12 lastSchema hint
+ * Reads a folder the user picked, dropped or chose from the recent list (C.5).
+ * A handle restored from IndexedDB has lost its permission, so it is asked
+ * again here — one click, which the reopen button's own click satisfies.
+ * @param {FileSystemDirectoryHandle} dirHandle
+ */
+export async function readSchemaFolder(dirHandle) {
+  const opts = { mode: 'read' };
+  if ((await dirHandle.queryPermission?.(opts)) === 'prompt' && (await dirHandle.requestPermission(opts)) !== 'granted') {
+    throw Object.assign(new Error('Permission to read the folder was not given.'), { name: 'AbortError' });
+  }
+  const map = new Map();
+  await walkDirectoryForXsd(dirHandle, '', map);
+  return { fileTextMap: map, folderName: dirHandle.name || null, dirHandle };
+}
+
+/**
+ * @returns {Promise<{fileTextMap: Map<string,string>, folderName: string|null, dirHandle?: FileSystemDirectoryHandle}>}
+ *   path (relative to the chosen folder) → text, .xsd files only; the
+ *   chosen folder's own name, for the §12 lastSchema hint; and, where the
+ *   File System Access API exists, its handle, for the recent list (C.5)
  */
 export async function pickSchemaFileTextMap(folderInputEl) {
-  if (window.showDirectoryPicker) {
-    const dirHandle = await window.showDirectoryPicker();
-    const map = new Map();
-    await walkDirectoryForXsd(dirHandle, '', map);
-    return { fileTextMap: map, folderName: dirHandle.name || null };
-  }
+  if (window.showDirectoryPicker) return readSchemaFolder(await window.showDirectoryPicker());
   return new Promise((resolve, reject) => {
     folderInputEl.value = '';
     folderInputEl.onchange = async () => {
@@ -73,15 +85,127 @@ export async function pickSchemaFileTextMap(folderInputEl) {
   });
 }
 
-/** @returns {Promise<string>} the selected file's text content */
-export function pickXmlFileText(xmlInputEl) {
+// ---------------------------------------------------------------------------
+// Drag-and-drop schema folder (C.6; spec §24)
+// ---------------------------------------------------------------------------
+
+/** FileSystemEntry → its .xsd files, the webkitGetAsEntry counterpart of walkDirectoryForXsd. */
+async function walkEntryForXsd(entry, entryPath, map) {
+  if (entry.isFile) {
+    if (!entry.name.toLowerCase().endsWith('.xsd')) return;
+    const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+    map.set(entryPath, await file.text());
+    return;
+  }
+  const reader = entry.createReader();
+  for (;;) {
+    // readEntries hands a large folder over in batches; an empty one is the end.
+    const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+    if (batch.length === 0) return;
+    for (const child of batch) await walkEntryForXsd(child, entryPath ? `${entryPath}/${child.name}` : child.name, map);
+  }
+}
+
+/**
+ * What a drop holds, read the way the pickers read a folder: one dropped
+ * folder gives paths relative to it, as showDirectoryPicker does; several
+ * items, or loose files, keep their own names as the first path segment.
+ * Must be called synchronously inside the `drop` handler — the items are
+ * emptied once it returns.
+ * @returns {Promise<{fileTextMap: Map<string,string>, folderName: string|null, dirHandle?: FileSystemDirectoryHandle}>}
+ */
+function readDroppedSchemaFiles(dataTransfer) {
+  const items = [...dataTransfer.items].filter((item) => item.kind === 'file');
+  const entries = items.map((item) => item.webkitGetAsEntry()).filter(Boolean);
+  // Chromium also gives a handle, which the recent list can reopen later.
+  const handle = items.length === 1 ? items[0].getAsFileSystemHandle?.() : null;
+  return (async () => {
+    const dirHandle = await Promise.resolve(handle).catch(() => null);
+    if (dirHandle?.kind === 'directory') return readSchemaFolder(dirHandle);
+    const map = new Map();
+    const single = entries.length === 1 && entries[0].isDirectory;
+    for (const entry of entries) await walkEntryForXsd(entry, single ? '' : entry.name, map);
+    return { fileTextMap: map, folderName: single ? entries[0].name : null };
+  })();
+}
+
+/** Any modal up (the busy overlay included) means a drop is not the user's next step. */
+function isModalOpen() {
+  return isBusyOverlayVisible() || document.querySelector('dialog[open]') !== null;
+}
+
+/**
+ * Dropping a folder anywhere on the page loads it. Listening on the window
+ * also stops a stray drop from doing the browser's default — opening the
+ * file in place of the page, and the unsaved work with it.
+ */
+function wireSchemaDrop(onPicked) {
+  const isFileDrag = (e) => e.dataTransfer?.types.includes('Files');
+  window.addEventListener('dragover', (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    const accept = !isModalOpen();
+    e.dataTransfer.dropEffect = accept ? 'copy' : 'none';
+    document.body.classList.toggle('schema-drop-target', accept);
+  });
+  window.addEventListener('dragleave', (e) => {
+    if (e.relatedTarget === null) document.body.classList.remove('schema-drop-target');
+  });
+  window.addEventListener('drop', (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    document.body.classList.remove('schema-drop-target');
+    if (!isModalOpen()) onPicked(readDroppedSchemaFiles(e.dataTransfer));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// XML files: open, save in place (C.5), download fallback
+// ---------------------------------------------------------------------------
+
+const XML_FILE_TYPES = [{ description: 'XML document', accept: { 'application/xml': ['.xml'] } }];
+
+/** Where Save XML can write to a file the user chose instead of downloading (Chromium). */
+export function canSaveToFile() {
+  return typeof window.showSaveFilePicker === 'function';
+}
+
+/**
+ * The file a save writes to, with write permission: `existing` if there is one
+ * and the user lets it be written, otherwise one picked now.
+ * @returns {Promise<FileSystemFileHandle|null>} null if the user cancelled
+ */
+export async function chooseSaveFile(existing, suggestedName) {
+  const opts = { mode: 'readwrite' };
+  try {
+    if (existing && ((await existing.queryPermission(opts)) === 'granted' || (await existing.requestPermission(opts)) === 'granted')) return existing;
+    return await window.showSaveFilePicker({ suggestedName, types: XML_FILE_TYPES });
+  } catch (err) {
+    if (err?.name === 'AbortError') return null;
+    throw err;
+  }
+}
+
+/** @param {FileSystemFileHandle} handle */
+export async function writeTextFile(handle, text) {
+  const writable = await handle.createWritable();
+  await writable.write(text);
+  await writable.close();
+}
+
+/** @returns {Promise<{text: string, handle: FileSystemFileHandle|null}>} the selected file's text, and its handle where save-in-place exists */
+export async function pickXmlFile(xmlInputEl) {
+  if (window.showOpenFilePicker) {
+    const [handle] = await window.showOpenFilePicker({ types: XML_FILE_TYPES });
+    return { text: await (await handle.getFile()).text(), handle };
+  }
   return new Promise((resolve, reject) => {
     xmlInputEl.value = '';
     xmlInputEl.onchange = async () => {
       try {
         const file = xmlInputEl.files[0];
         if (!file) { reject(new Error('No file selected')); return; }
-        resolve(await file.text());
+        resolve({ text: await file.text(), handle: null });
       } catch (err) {
         reject(err);
       }
@@ -114,49 +238,68 @@ export function downloadBlob(blob, filename) {
 }
 
 /**
- * @param {{onSchemaFilesSelected: (fileTextMap: Map<string,string>, source: {folderName: string|null}) => Promise<void>,
- *          onXmlTextSelected: (xmlText: string) => Promise<void>,
- *          onSaveXmlRequested: () => void}} handlers
+ * Every way a schema folder arrives — picker, drop, recent list — ends here.
+ * @param {Promise<{fileTextMap: Map<string,string>, folderName: string|null, dirHandle?: FileSystemDirectoryHandle}>} picking
+ * @param {(fileTextMap: Map<string,string>, source: {folderName: string|null, dirHandle?: FileSystemDirectoryHandle}) => Promise<void>} onSchemaFilesSelected
+ */
+export async function loadPickedSchema(picking, onSchemaFilesSelected) {
+  try {
+    const { fileTextMap, folderName, dirHandle } = await picking;
+    if (fileTextMap.size === 0) {
+      // Cancelling either picker never gets here (an AbortError, or no
+      // `change` event), so a folder was picked and it holds no schemas.
+      await showMessage('No schemas found', `${folderName ? `"${folderName}"` : 'That folder'} contains no .xsd files, in it or in any subfolder.`);
+      return;
+    }
+    await onSchemaFilesSelected(fileTextMap, { folderName, dirHandle });
+  } catch (err) {
+    if (err?.name === 'AbortError') return; // user cancelled the directory picker
+    console.error(err);
+    await showMessage('Could not load schema', err.message);
+  }
+}
+
+/**
+ * @param {{onSchemaFilesSelected: (fileTextMap: Map<string,string>, source: {folderName: string|null, dirHandle?: FileSystemDirectoryHandle}) => Promise<void>,
+ *          onXmlTextSelected: (xmlText: string, handle: FileSystemFileHandle|null) => Promise<void>,
+ *          onSaveXmlRequested: (options: {saveAs: boolean}) => void}} handlers
  */
 export function wireToolbar({ onSchemaFilesSelected, onXmlTextSelected, onSaveXmlRequested }) {
   const folderInput = document.getElementById('schema-folder-input');
   const xmlInput = document.getElementById('xml-file-input');
 
-  async function loadSchemaClicked() {
-    try {
-      const { fileTextMap, folderName } = await pickSchemaFileTextMap(folderInput);
-      if (fileTextMap.size === 0) {
-        // Cancelling either picker never gets here (an AbortError, or no
-        // `change` event), so a folder was picked and it holds no schemas.
-        await showMessage('No schemas found', `${folderName ? `"${folderName}"` : 'That folder'} contains no .xsd files, in it or in any subfolder.`);
-        return;
-      }
-      await onSchemaFilesSelected(fileTextMap, { folderName });
-    } catch (err) {
-      if (err?.name === 'AbortError') return; // user cancelled the directory picker
-      console.error(err);
-      await showMessage('Could not load schema', err.message);
-    }
-  }
+  const loadSchemaClicked = () => loadPickedSchema(pickSchemaFileTextMap(folderInput), onSchemaFilesSelected);
   document.getElementById('load-schema-btn')?.addEventListener('click', loadSchemaClicked);
   document.getElementById('load-schema-menu-btn')?.addEventListener('click', loadSchemaClicked);
+  wireSchemaDrop((picking) => loadPickedSchema(picking, onSchemaFilesSelected));
 
   document.getElementById('load-xml-btn')?.addEventListener('click', async () => {
     try {
-      const xmlText = await pickXmlFileText(xmlInput);
-      await onXmlTextSelected(xmlText);
+      const { text, handle } = await pickXmlFile(xmlInput);
+      await onXmlTextSelected(text, handle);
     } catch (err) {
+      if (err?.name === 'AbortError') return; // cancelled showOpenFilePicker
       console.error(err);
       await showMessage('Could not load XML', err.message);
     }
   });
 
-  document.getElementById('save-xml-btn')?.addEventListener('click', () => onSaveXmlRequested());
+  const save = (saveAs) => () =>
+    Promise.resolve(onSaveXmlRequested({ saveAs })).catch((err) => {
+      console.error(err);
+      return showMessage('Could not save XML', err.message);
+    });
+  document.getElementById('save-xml-btn')?.addEventListener('click', save(false));
+  const saveAsBtn = document.getElementById('save-xml-as-btn');
+  if (saveAsBtn) {
+    saveAsBtn.hidden = !canSaveToFile();
+    saveAsBtn.addEventListener('click', save(true));
+  }
 }
 
 /** Buttons that only make sense once a schema is loaded. */
 export function setSchemaDependentButtonsEnabled(enabled) {
-  for (const id of ['switch-root-btn', 'save-xml-btn', 'load-xml-btn', 'add-form-btn', 'validate-btn', 'fill-all-btn', 'fill-required-btn', 'clear-all-btn', 'schema-settings-btn', 'show-changes-btn']) {
+  for (const id of ['switch-root-btn', 'save-xml-btn', 'save-xml-as-btn', 'load-xml-btn', 'add-form-btn', 'validate-btn', 'fill-all-btn', 'fill-required-btn', 'clear-all-btn', 'schema-settings-btn', 'show-changes-btn']) {
     const el = document.getElementById(id);
     if (el) el.disabled = !enabled;
   }

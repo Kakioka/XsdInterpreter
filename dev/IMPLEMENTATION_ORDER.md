@@ -593,15 +593,36 @@ read the updated fixture.
 
 ---
 
-## Phase 11 — Platform capabilities (independent of everything above; can run in parallel)
+## Phase 11 — Platform capabilities — **DONE** (C.3 measured, not done)
 
-No ordering constraint between these five; sequence by whichever is most useful at the time.
+- ~~**B C.4**~~ — installable offline PWA: `sw.js` (network first, cache fallback; `APP_SHELL`
+  precached), `manifest.webmanifest`, `icon.svg`, registered at the end of `init()`.
+- ~~**B C.5**~~ — File System Access API: Save XML writes in place to the file loaded or last
+  saved to (`appState.xmlFileHandle`), new File → Save XML As…, a failed write downloads instead;
+  Load XML uses `showOpenFilePicker` to get that handle. Recent folders: up to five directory
+  handles in a second IndexedDB store of `autosaveStore.js`, shown as "Reopen:" buttons on the
+  load prompt; behind the "Store my data" switch.
+- ~~**B C.6**~~ — drag-and-drop schema folder, anywhere on the page (`toolbar.js` `wireSchemaDrop`).
+  Picker, drop and recent list share `toolbar.loadPickedSchema`.
+- ~~**B C.7**~~ — deep links (`js/ui/deepLink.js`): right-click → Copy Link to This Field/Section;
+  `validation.js`'s `navigateToField` does the navigation. Its selector is now `CSS.escape`d.
+- **B C.3** — **not done.** Flatten of the real 42-file set is 70–115 ms; `DOMParser` is absent
+  in Workers and the flattened DOM can't be transferred. See the backlog entry.
 
-- **B C.3** — Web Workers for flatten/parse (the spec itself flags this at scale).
-- **B C.4** — installable offline PWA.
-- **B C.5** — File System Access API (save-in-place, recent-schemas list).
-- **B C.6** — drag-and-drop schema folder.
-- **B C.7** — deep links.
+**Decisions taken:**
+
+- **Network first, not cache first.** No build step means no content hash to version a cache by;
+  network first is always current online and needs no version bump. A test keeps `APP_SHELL`
+  equal to the shipped files.
+- **A deep link names an instance by position**, not id — ids generated in one browser differ in
+  another for the same XML. The link holds no data.
+- **Recent folders replace nothing**: the `lastSchema` hint stays, for browsers without handles.
+
+**Verified** in headless Edge over the DevTools protocol (a scratch script, not committed): boot
+without errors, 50 entries precached, offline reload, load from a picked folder handle, recent
+list after reload and reopen, save asking once then writing in place, link copy/follow across
+forms, a hostile link path. **Not verified:** reading a really dropped folder (a script-made drop
+carries no directory entries), Firefox/Safari fallbacks, install prompt.
 
 ---
 

@@ -52,7 +52,9 @@ static check that every import resolves, every named import exists, `js/core/` i
 `js/ui/`, `index.html` still declares every container the UI builds into, nothing but
 `settingsStore.js` touches `localStorage`, and nothing outside the harness fallbacks calls
 `window.alert`/`confirm`/`prompt`. That last group is the closest thing this repo has to a
-compiler.
+compiler. `test/serviceWorker.test.mjs` checks `sw.js`'s `APP_SHELL` lists every shipped file and
+nothing missing — **a new file under `js/`, `themes/` or `export-profiles/` goes in that list**, or
+the app fails to start offline.
 
 `test/coloringService.test.mjs` is where the activation-context rules live now (parity 1.1–1.3,
 done): it covers the colors *and* the error list, since both come out of one `analyzeForm` call.

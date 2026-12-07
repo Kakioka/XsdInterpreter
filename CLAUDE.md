@@ -124,6 +124,7 @@ add new ones there, not locally.
 - Messages/confirms go through `js/ui/dialogs.js`, never `window.alert`/`confirm` (enforced).
   Every modal is a `<dialog>` opened with `modal.js`; no z-index ordering, no `.hidden` on dialogs.
 - No program-specific field, path or regex in JS — packaging rules live in `export-profiles/`.
+- A new file the page loads goes in `sw.js`'s `APP_SHELL` (offline copy; `npm test` checks it).
 
 → `dev/agent-guide/subsystems.md` before touching: the form-switch sequence in `app.js`,
 undo/redo, autosave / error boundary, export profiles / instance identity / settings, dialogs,

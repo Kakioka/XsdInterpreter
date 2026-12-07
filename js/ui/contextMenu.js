@@ -10,6 +10,13 @@
 // clearActiveFormSection), passed in here as callbacks, the same wiring
 // pattern undo.js/validation.js/search.js already use (a ctx object holding
 // appState plus app.js's own orchestration functions).
+//
+// Also offers a link to the innermost field or section under the pointer
+// (C.7, js/ui/deepLink.js) — on a field outside any section that is the
+// menu's only item.
+
+import { linkToField } from './deepLink.js';
+import { showMessage } from './dialogs.js';
 
 let _appState = null;
 let _fillActiveForm = null;
@@ -30,7 +37,8 @@ export function wireContextMenu({ appState, fillActiveForm, clearActiveFormSecti
 
   document.addEventListener('contextmenu', (e) => {
     const containerHeader = e.target.closest('[data-container-path]');
-    if (!containerHeader) return;
+    const linkTarget = e.target.closest('#form-content-host [data-path]');
+    if (!containerHeader && !linkTarget) return;
     e.preventDefault();
     // Deviates slightly from §18's literal snippet — which passes the two
     // dataset STRINGS (containerPath, schemaPath) — by passing the element
@@ -38,7 +46,7 @@ export function wireContextMenu({ appState, fillActiveForm, clearActiveFormSecti
     // runScopedClear reset the DOM scoped to the exact node that was
     // right-clicked, rather than re-querying for one that merely shares the
     // same path (never ambiguous today, but avoids relying on that).
-    showContextMenu(e.clientX, e.clientY, containerHeader);
+    showContextMenu(e.clientX, e.clientY, containerHeader, linkTarget);
   });
 
   document.addEventListener('click', () => hideContextMenu());
@@ -47,15 +55,21 @@ export function wireContextMenu({ appState, fillActiveForm, clearActiveFormSecti
   });
 }
 
-function showContextMenu(x, y, containerEl) {
+function showContextMenu(x, y, containerEl, linkTarget) {
   if (!_menuEl || !_appState?.currentInstanceKey) return;
   _menuEl.innerHTML = '';
 
-  const actions = [
-    ['Fill All Fields in This Section', () => runScopedFill(containerEl, {})],
-    ['Fill Required Fields Only in This Section', () => runScopedFill(containerEl, { requiredOnly: true })],
-    ['Clear This Section', () => runScopedClear(containerEl)],
-  ];
+  const actions = containerEl
+    ? [
+        ['Fill All Fields in This Section', () => runScopedFill(containerEl, {})],
+        ['Fill Required Fields Only in This Section', () => runScopedFill(containerEl, { requiredOnly: true })],
+        ['Clear This Section', () => runScopedClear(containerEl)],
+      ]
+    : [];
+  if (linkTarget) {
+    const what = linkTarget.dataset.containerPath ? 'Section' : 'Field';
+    actions.push([`Copy Link to This ${what}`, () => copyLink(linkToField(linkTarget.dataset.path))]);
+  }
   for (const [label, handler] of actions) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -105,6 +119,15 @@ function findSchemaNode(rootElement, staticPath) {
     node = found;
   }
   return node;
+}
+
+async function copyLink(url) {
+  try {
+    await navigator.clipboard.writeText(url);
+  } catch {
+    // No clipboard access (an insecure origin, or the permission refused): show it to copy by hand.
+    await showMessage('Link to this field', url);
+  }
 }
 
 function runScopedFill(containerEl, options) {

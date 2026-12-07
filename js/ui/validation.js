@@ -165,22 +165,28 @@ function renderResults(errors) {
 }
 
 function navigateToError(err) {
+  navigateToField(FormInstanceKey.parse(err.instanceKey || err.formName), err.path);
+}
+
+/** Switches to `targetKey`'s form and flashes the control at runtime `path`
+ *  (`[i]` included) — a validation error's target, or a deep link's (C.7). */
+export function navigateToField(targetKey, path) {
   if (!_appState || !_switchToForm) return;
-  const targetKey = FormInstanceKey.parse(err.instanceKey || err.formName);
   if (!_appState.currentInstanceKey || !_appState.currentInstanceKey.equals(targetKey)) {
     _switchToForm(targetKey);
   }
   // switchToForm rebuilds #form-content-host synchronously, so the target
   // element (if any) already exists by the time this next line runs.
-  highlightPath(document.getElementById('form-content-host'), err.path);
+  highlightPath(document.getElementById('form-content-host'), path);
 }
 
 function highlightPath(rootEl, path) {
   if (!rootEl || !path) return;
+  const quoted = CSS.escape(path); // a deep link's path is whatever the URL says
   const target =
-    rootEl.querySelector(`[data-path="${path}"]`) ||
-    rootEl.querySelector(`[data-choice-path="${path}"]`) ||
-    rootEl.querySelector(`[data-instance-path="${path}"]`);
+    rootEl.querySelector(`[data-path="${quoted}"]`) ||
+    rootEl.querySelector(`[data-choice-path="${quoted}"]`) ||
+    rootEl.querySelector(`[data-instance-path="${quoted}"]`);
   if (!target) return;
   target.scrollIntoView({ behavior: 'smooth', block: 'center' });
   target.classList.remove('validation-flash');

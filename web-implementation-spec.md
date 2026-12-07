@@ -1329,6 +1329,7 @@ fieldset legend  { color: var(--primary-text); font-weight: bold; }
 Use `localStorage` to persist:
 - `xmlEditor.activeTheme` — theme name
 - `xmlEditor.lastSchema` — the last-loaded schema, as JSON `{folderName, rootFileName, rootElementName, packetName, loadedAt}`. Informational only: a page can't reopen a folder by name, so it is shown as a "Last used: …" line on the initial Load Schema prompt. Written once the root element is settled, so Switch Root updates it too.
+- Recent schema folders — not `localStorage`: up to five `FileSystemDirectoryHandle`s in IndexedDB (`recentSchemas`), newest first, one per folder. Where the File System Access API exists, the initial prompt lists them as "Reopen:" buttons; a click asks the browser to re-grant read access and loads the folder. A folder that has gone is dropped from the list with a message.
 - `xmlEditor.lastPackagingSettings` — last-used packaging dialog values (JSON)
 - field size overrides (§7 "Field Sizing") — not a key of their own: stored per schema as
   `fieldSizeOverrides` in the per-schema settings, since element names mean nothing across schemas
@@ -1336,7 +1337,7 @@ Use `localStorage` to persist:
 **Not storing data.** The user can choose not to have their data kept in the browser at all: a
 "Store my data in this browser" checkbox sits beside both Load Schema buttons (the initial
 prompt and the File menu), saved as `xmlEditor.storeData` (`"false"` when off; on by default).
-*Data* is everything that comes from the user's schemas, files or entries: `lastSchema`, the
+*Data* is everything that comes from the user's schemas, files or entries: `lastSchema`, recent schema folders, the
 per-schema settings (instance-id source, export profile choice, remembered instance ids),
 `lastPackagingSettings`, loaded export profiles, and autosave snapshots (IndexedDB). Display
 preferences — theme, zoom, layout, panel widths — and the choice itself are not data and are
@@ -2284,7 +2285,10 @@ All JS files use ES modules (`<script type="module">`). No transpiler or bundler
 - **CSS Custom Properties**: Available in all modern browsers.
 - **ES Modules**: Available in all modern browsers. No bundler needed.
 - **localStorage**: Use for settings persistence. No server, no cookies needed.
-- **Drag-and-drop folder**: As an alternative to `showDirectoryPicker`, support dragging a folder onto the drop zone. Use `DataTransferItem.webkitGetAsEntry()` to read directory contents recursively.
+- **Drag-and-drop folder**: As an alternative to `showDirectoryPicker`, dropping a folder (or loose `.xsd` files) anywhere on the page loads it. `DataTransferItem.webkitGetAsEntry()` reads it recursively; where `getAsFileSystemHandle()` exists the dropped folder's handle is read instead, so it can join the recent list. One dropped folder gives paths relative to it, as the picker does. A drop while a dialog is open is ignored, never handed to the browser (which would replace the page).
+- **Saving in place**: where `showSaveFilePicker` exists, Save XML writes to the file the XML was loaded from or last saved to, asking for a file only the first time; File → Save XML As… always asks. If the write fails the XML is downloaded instead and the user is told. Elsewhere every save is a download.
+- **Offline**: `sw.js` (network first, cache fallback) and `manifest.webmanifest` make the app installable and usable offline after one online visit.
+- **Deep links**: `#form=<formName>&n=<k>&field=<runtime path>` goes to a field — right-click a field or section → Copy Link. `n` is the instance's 1-based position among that form's instances (omitted for the first). Applied after every schema or XML load and on `hashchange`; the link carries no data, so the recipient loads the same packet.
 - **ZIP creation**: JSZip (MIT license) is the recommended library. It is the only external dependency. Alternatively, use the native `CompressionStream` API (Chrome 80+, Firefox 113+) with manual ZIP format construction — feasible but complex.
 
 ---

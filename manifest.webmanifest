@@ -1,0 +1,13 @@
+{
+  "name": "XML Form Editor",
+  "short_name": "XML Forms",
+  "description": "A folder of XSD schemas in, a data-entry form, valid XML out. Works offline once installed.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#3a7bd5",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

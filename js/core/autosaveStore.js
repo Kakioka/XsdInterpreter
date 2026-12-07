@@ -19,8 +19,13 @@
 // ui/autosave.js, which surfaces one quiet notice instead of failing per-write.
 
 const DB_NAME = 'xmlEditorAutosave';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // 2 added RECENT_STORE
 const STORE_NAME = 'snapshots';
+// C.5 — directory handles of recently loaded schema folders. Here rather than
+// in a database of their own because it is the same kind of user data, behind
+// the same "Store my data" switch, with the same resolve-don't-reject contract.
+const RECENT_STORE = 'recentSchemas';
+const MAX_RECENT_SCHEMAS = 5;
 
 /** One snapshot per schema identity, overwritten in place — the point is
  *  "recover the work I was doing", not a version history. */
@@ -180,6 +185,9 @@ function openDb() {
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: SNAPSHOT_KEY_PATH });
       }
+      if (!db.objectStoreNames.contains(RECENT_STORE)) {
+        db.createObjectStore(RECENT_STORE, { keyPath: 'id' });
+      }
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => {
@@ -195,13 +203,13 @@ function openDb() {
 
 /** Runs `work(store)` in one transaction and resolves with its request's
  *  result, or with `fallback` if anything at all goes wrong. */
-async function withStore(mode, work, fallback) {
+async function withStore(mode, work, fallback, storeName = STORE_NAME) {
   const db = await openDb();
   if (!db) return fallback;
   return new Promise((resolve) => {
     let tx;
     try {
-      tx = db.transaction(STORE_NAME, mode);
+      tx = db.transaction(storeName, mode);
     } catch {
       resolve(fallback);
       return;
@@ -214,7 +222,7 @@ async function withStore(mode, work, fallback) {
     };
     tx.onabort = () => resolve(fallback);
     try {
-      const request = work(tx.objectStore(STORE_NAME));
+      const request = work(tx.objectStore(storeName));
       if (request) request.onsuccess = () => { result = request.result; };
     } catch (err) {
       console.warn('[autosaveStore] store operation threw', err);
@@ -276,4 +284,36 @@ export async function pruneSnapshots({ maxAgeMs = MAX_SNAPSHOT_AGE_MS, maxCount 
   }
   for (const schemaKey of doomed) await deleteSnapshot(schemaKey);
   return doomed.length;
+}
+
+// ---------------------------------------------------------------------------
+// Recent schema folders (C.5)
+// ---------------------------------------------------------------------------
+
+/** @returns {Promise<{id: string, name: string, handle: FileSystemDirectoryHandle, openedAt: string}[]>} newest first */
+export async function listRecentSchemas() {
+  const all = (await withStore('readonly', (store) => store.getAll(), null, RECENT_STORE)) ?? [];
+  return all.sort((a, b) => String(b.openedAt).localeCompare(String(a.openedAt)));
+}
+
+/** Puts `handle` at the top of the list, replacing an older record of the
+ *  same folder and dropping any beyond MAX_RECENT_SCHEMAS. */
+export async function addRecentSchema(handle) {
+  const doomed = [];
+  let kept = 0;
+  for (const recent of await listRecentSchemas()) {
+    const same = await recent.handle.isSameEntry(handle).catch(() => false);
+    if (same || ++kept >= MAX_RECENT_SCHEMAS) doomed.push(recent.id);
+  }
+  for (const id of doomed) await deleteRecentSchema(id);
+  const record = { id: crypto.randomUUID(), name: handle.name, handle, openedAt: new Date().toISOString() };
+  return (await withStore('readwrite', (store) => store.put(record), null, RECENT_STORE)) !== null;
+}
+
+export async function deleteRecentSchema(id) {
+  await withStore('readwrite', (store) => store.delete(id), null, RECENT_STORE);
+}
+
+export async function deleteAllRecentSchemas() {
+  await withStore('readwrite', (store) => store.clear(), null, RECENT_STORE);
 }

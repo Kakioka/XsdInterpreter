@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>XML Form Editor</title>
   <link rel="stylesheet" href="css/main.css">
+  <!-- C.4 installable offline app — sw.js is registered by app.js. -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
 </head>
 <body>
   <!--
@@ -22,7 +25,7 @@
           <div class="dropdown-content">
             <button id="load-schema-menu-btn" type="button">Load Schema Folder</button>
             <!-- Data-storage opt-out, beside both Load buttons; kept in sync by app.js wireStoreDataToggles. -->
-            <label class="menu-toggle" title="Keeps the last-used schema, per-schema settings, packaging values, loaded profiles and autosaved work in this browser. Turning it off deletes all of it and stores nothing more; theme, zoom and layout are still kept."><input type="checkbox" id="store-data-menu-toggle" class="store-data-toggle"> Store my data in this browser</label>
+            <label class="menu-toggle" title="Keeps the last-used schema, recent folders, per-schema settings, packaging values, loaded profiles and autosaved work in this browser. Turning it off deletes all of it and stores nothing more; theme, zoom and layout are still kept."><input type="checkbox" id="store-data-menu-toggle" class="store-data-toggle"> Store my data in this browser</label>
             <button id="switch-root-btn" type="button" disabled>Switch Root</button>
             <button id="schema-settings-btn" type="button" disabled>Schema Settings</button>
             <hr>
@@ -31,6 +34,8 @@
             <button id="clear-changes-btn" type="button" disabled>Clear Change Marks</button>
             <hr>
             <button id="save-xml-btn" type="button" disabled>Save XML</button>
+            <!-- C.5: shown only where showSaveFilePicker exists (toolbar.js) — elsewhere every save is a download. -->
+            <button id="save-xml-as-btn" type="button" disabled hidden>Save XML As&hellip;</button>
             <button id="load-xml-btn" type="button" disabled>Load XML</button>
             <hr>
             <button id="create-package-btn" type="button" disabled>Create Submission Package</button>
@@ -90,11 +95,13 @@
         <div id="form-content-host">
           <div id="load-schema-prompt">
             <button id="load-schema-btn" type="button">Load Schema Folder</button>
-            <label class="store-data-label" title="Keeps the last-used schema, per-schema settings, packaging values, loaded profiles and autosaved work in this browser. Turning it off deletes all of it and stores nothing more; theme, zoom and layout are still kept."><input type="checkbox" id="store-data-toggle" class="store-data-toggle"> Store my data in this browser</label>
-            <p>Select a folder containing XSD files to begin.</p>
+            <label class="store-data-label" title="Keeps the last-used schema, recent folders, per-schema settings, packaging values, loaded profiles and autosaved work in this browser. Turning it off deletes all of it and stores nothing more; theme, zoom and layout are still kept."><input type="checkbox" id="store-data-toggle" class="store-data-toggle"> Store my data in this browser</label>
+            <p>Select a folder containing XSD files, or drop one here, to begin.</p>
             <p class="hint">(Try <code>sample-schemas/</code> in this repo.)</p>
             <!-- §12 xmlEditor.lastSchema — filled by app.js showLastSchemaHint. -->
             <p id="last-schema-hint" class="hint" hidden></p>
+            <!-- C.5 folders that can be reopened — filled by app.js showRecentSchemas. -->
+            <div id="recent-schemas" hidden></div>
           </div>
         </div>
       </div>

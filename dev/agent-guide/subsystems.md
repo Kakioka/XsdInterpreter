@@ -61,6 +61,9 @@ Both exist because FormEngine state lives only in memory and the browser can tak
   `loadPreference`/`savePreference`, so the first failure is reported once, as the
   `#settings-status` notice, instead of being swallowed per call site. Per-schema settings are
   keyed more loosely than autosave snapshots, so they survive a schema revision.
+- Recent schema folders (C.5) are directory handles in `autosaveStore.js`'s second IndexedDB
+  store, `recentSchemas` — handles can't go in `localStorage`. They are data: written only while
+  `isDataStored()`, deleted when the switch is turned off.
 - **The user can turn off storing their data** ("Store my data in this browser", beside both
   Load Schema buttons). Data = anything from their schemas, files or entries: the keys in
   `settingsStore.js`'s `DATA_KEYS`, plus autosave snapshots. While off, `settingsStore` keeps
@@ -68,6 +71,21 @@ Both exist because FormEngine state lives only in memory and the browser can tak
   persisted value derived from user data must be added to `DATA_KEYS` (or gated on
   `isDataStored()` if it lives elsewhere)** — that is the whole promise of the switch. Display
   preferences (theme, zoom, layout, widths) are not data.
+
+### Platform capabilities (`sw.js`, `deepLink.js`, File System Access in `toolbar.js`)
+
+Phase 11 of `dev/IMPLEMENTATION_ORDER.md`; none of it is in the WPF app.
+
+- `sw.js` is **network first**: online you always get the served files (Live Server edits show
+  without a version bump), offline the last copy. `APP_SHELL` is precached at install.
+- Save XML writes to `appState.xmlFileHandle` — the file loaded, or last saved to — where
+  `showSaveFilePicker` exists; the picker and the permission prompt run *before* the busy overlay,
+  because both need the click. Cleared by `activateRootElement`. Elsewhere a save is a download.
+- Every way in for a schema folder — picker, drop, recent list — goes through
+  `toolbar.loadPickedSchema`. Drop is listened for on `window`, so a stray file drop never
+  replaces the page (and the unsaved work).
+- A deep link names an instance by position among its form's instances, not by id: generated ids
+  differ between browsers. It is applied after every schema/XML load and on `hashchange`.
 
 ### Dialogs (`modal.js`, `dialogs.js`)
 

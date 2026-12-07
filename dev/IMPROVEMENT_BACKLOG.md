@@ -283,6 +283,13 @@ whether the error paths can be translated back to control paths the way WPF's
 
 ### C.3 Web Workers for flatten/parse
 
+**Measured in Phase 11 — not done.** Flattening the real 42-file set takes 70–115 ms in Node with
+the hand-rolled test DOM (the browser's native `DOMParser` is no slower), and `analyzePacket` ~1 ms;
+the form tree is parsed lazily per form switch. And the premise below doesn't hold: `DOMParser`
+does not exist in Workers, and the flattened document the parser walks can't cross the boundary,
+so moving the work means shipping an XML parser to the worker and the parser's whole input model
+with it. Revisit if a schema set takes seconds.
+
 The spec flags this itself (§13 Loading Overlay, §25 Scale). The production fixture set is
 already 42 files; the spec notes real-world schemas "commonly run to thousands of elements
 across dozens of included files." Flatten and parse are synchronous and block the main thread — `withBusyOverlay`
@@ -294,12 +301,17 @@ property that makes B.2 easy). Gives a real progress bar instead of an indetermi
 
 ### C.4 Installable offline PWA
 
+**Status: done** (Phase 11) — `sw.js`, `manifest.webmanifest`, `icon.svg`.
+
 The target environment is described as "a secure offline Windows environment (no network
 dependencies)" — which is what the EXE was *for*. A service worker plus a manifest gets the same
 property with no installer, no admin rights, and no per-machine deployment: the strongest
 argument for the web rewrite existing, and currently unexploited.
 
 ### C.5 File System Access API
+
+**Status: done** (Phase 11) — save in place + Save XML As, and a "Reopen:" list of recent folders
+on the load prompt.
 
 Saving is download-only today, and spec §12 notes the last schema folder "can't re-open
 automatically due to browser security." That's true of a path string, but not of a handle —
@@ -311,11 +323,15 @@ schemas list that actually reopens. Chromium-only, so keep the `webkitdirectory`
 
 ### C.6 Drag-and-drop schema folder
 
+**Status: done** (Phase 11) — `toolbar.js` `wireSchemaDrop`.
+
 Mentioned in spec §24 as an alternative to `showDirectoryPicker`, never implemented.
 `DataTransferItem.webkitGetAsEntry()` reads a dropped directory recursively. Small, and a better
 first-run experience than a file dialog.
 
 ### C.7 Deep links
+
+**Status: done** (Phase 11) — `js/ui/deepLink.js`; right-click → Copy Link to This Field/Section.
 
 A URL hash encoding `{form instance, field path}` makes "look at this field" shareable between
 colleagues reviewing the same packet — impossible in the desktop app. Cheap, given that

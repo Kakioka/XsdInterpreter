@@ -39,8 +39,9 @@ import * as packagingUi from './packaging.js';
 import * as schemaSettingsUi from './schemaSettings.js';
 import * as autosaveUi from './autosave.js';
 import * as schemaDiffUi from './schemaDiff.js';
+import * as deepLinkUi from './deepLink.js';
 import { installErrorBoundary } from './errorBoundary.js';
-import { computeSchemaKey, migrateLegacyCounts } from '../core/autosaveStore.js';
+import { computeSchemaKey, migrateLegacyCounts, addRecentSchema, listRecentSchemas, deleteRecentSchema, deleteAllRecentSchemas } from '../core/autosaveStore.js';
 import { findInstanceIdAttribute, generateInstanceId } from '../core/instanceIdentity.js';
 import {
   schemaSettingsKey,
@@ -67,6 +68,7 @@ const appState = {
   sourceFiles: null, // from flattener.flattenFromRoot — which file declared each component (§5 sourceSchemaFile)
   schemaParser: null,
   schemaSettingsKey: null, // settingsStore.js — which schema the per-schema settings belong to
+  xmlFileHandle: null, // C.5 — the file Save XML writes in place: the one loaded or last saved to; null = ask
   formEngine: new FormEngine(),
   undoService: new UndoService(),
   // FormInstanceKey[] in MANIFEST order (parser.js sortInstanceKeys) — the nav
@@ -115,9 +117,10 @@ async function withBusyOverlay(message, work) {
 
 /**
  * @param {Map<string,string>} fileTextMap
- * @param {{folderName?: string|null}} [source] what was picked, for the §12 lastSchema hint
+ * @param {{folderName?: string|null, dirHandle?: FileSystemDirectoryHandle}} [source] what was
+ *   picked, for the §12 lastSchema hint and the C.5 recent list
  */
-async function loadSchema(fileTextMap, { folderName = null } = {}) {
+async function loadSchema(fileTextMap, { folderName = null, dirHandle = null } = {}) {
   // Asked before the loading overlay goes up: the scan is a string search, so
   // there is nothing to show a spinner for, and nothing should look busy
   // while the user reads the file list.
@@ -165,7 +168,10 @@ async function loadSchema(fileTextMap, { folderName = null } = {}) {
   // loaded form rather than over a spinner. (Inside would work — a dialog
   // opened later stacks above the busy overlay — but would read as "still
   // loading".)
-  if (loaded) await autosaveUi.offerRecovery();
+  if (!loaded) return;
+  if (dirHandle && isDataStored()) await addRecentSchema(dirHandle);
+  await autosaveUi.offerRecovery();
+  deepLinkUi.applyDeepLink();
 }
 
 /**
@@ -214,6 +220,7 @@ function activateRootElement(rootElementName) {
 
   appState.formEngine.reset();
   appState.undoService.clearHistory(); // §22 invariant 23
+  appState.xmlFileHandle = null; // a blank packet is no file's content
   appState.instanceKeys = buildInitialInstanceKeys(appState.manifest);
   appState.currentInstanceKey = null;
 
@@ -467,7 +474,8 @@ function removeFormInstance(instanceKey) {
 // Load / Save XML (built on Phase 2's xmlReader.js / xmlWriter.js)
 // ---------------------------------------------------------------------------
 
-async function loadXmlText(xmlText) {
+/** @param {FileSystemFileHandle|null} [fileHandle] where Save XML writes back to (C.5) */
+async function loadXmlText(xmlText, fileHandle = null) {
   if (!appState.manifest) return;
   const unmatched = await withBusyOverlay('Reading XML…', async () => {
     const rememberedIds = recallInstanceIds(appState.schemaSettingsKey, xmlText);
@@ -494,6 +502,7 @@ async function loadXmlText(xmlText) {
     }
     appState.instanceKeys = orderedKeys;
     appState.currentInstanceKey = null;
+    appState.xmlFileHandle = fileHandle;
 
     rebuildNavTree();
     packagingUi.refreshCreatePackageButton(appState); // formEngine.reset() above doesn't fire dirtyChanged/controlValueChanged
@@ -513,6 +522,7 @@ async function loadXmlText(xmlText) {
   // §11 "Unmatched Fields" — shown after the overlay is down, so the form it
   // describes is already on screen behind it.
   if (unmatched.length > 0) await showUnmatchedFields(unmatched);
+  deepLinkUi.applyDeepLink();
 }
 
 /**
@@ -578,7 +588,13 @@ function rememberWrittenDocument(xmlString) {
   rememberInstanceIds(appState.schemaSettingsKey, xmlString, written);
 }
 
-async function saveXml() {
+/**
+ * Where the File System Access API exists (C.5), writes to the XML file that
+ * was loaded or last saved to, asking for one only the first time or on Save
+ * As; elsewhere, downloads. A failed write downloads instead, so the work
+ * still reaches the disk.
+ */
+async function saveXml({ saveAs = false } = {}) {
   if (!appState.manifest) return;
 
   // Warn about remaining validation issues (§16) but don't block the save —
@@ -596,12 +612,30 @@ async function saveXml() {
     if (!proceed) return;
   }
 
-  await withBusyOverlay('Building XML…', async () => {
+  // Picked before the overlay: the picker and the permission prompt both need
+  // the click that started this.
+  const fileName = `${appState.manifest.packetName}.xml`;
+  const fileHandle = toolbar.canSaveToFile() ? await toolbar.chooseSaveFile(saveAs ? null : appState.xmlFileHandle, fileName) : null;
+  if (toolbar.canSaveToFile() && !fileHandle) return; // cancelled
+
+  const writeError = await withBusyOverlay('Building XML…', async () => {
     const xmlString = buildCurrentPacketXml();
     const allFormStates = appState.formEngine.getAllFormStates();
-    toolbar.downloadXmlString(xmlString, `${appState.manifest.packetName}.xml`);
+    let error = null;
+    if (fileHandle) {
+      try {
+        await toolbar.writeTextFile(fileHandle, xmlString);
+        appState.xmlFileHandle = fileHandle;
+      } catch (err) {
+        console.error(err);
+        error = err;
+        toolbar.downloadXmlString(xmlString, fileName);
+      }
+    } else {
+      toolbar.downloadXmlString(xmlString, fileName);
+    }
     rememberWrittenDocument(xmlString);
-    toolbar.setStatus('Saved');
+    toolbar.setStatus(fileHandle && !error ? `Saved to ${fileHandle.name}` : 'Saved');
     // The work is on disk now, so the autosave snapshot would only serve to
     // offer back on the next load something the user already has (C.1).
     autosaveUi.clearSnapshot();
@@ -609,7 +643,9 @@ async function saveXml() {
     // the file, so every one of them (not just the active form) is clean now.
     for (const state of allFormStates.values()) state.isDirty = false;
     refreshSaveStatus();
+    return error;
   });
+  if (writeError) await showMessage(`Could not write ${fileHandle.name}`, `${writeError.message}\n\nThe XML was downloaded instead.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -838,6 +874,39 @@ function showLastSchemaHint() {
 }
 
 /**
+ * C.5: the folders loaded recently, each a button that reopens it — a stored
+ * directory handle, unlike lastSchema's folder name, can be read again once
+ * the user re-grants access. Empty where the File System Access API is
+ * missing, since nothing there gives a handle to store.
+ */
+async function showRecentSchemas() {
+  const el = document.getElementById('recent-schemas');
+  if (!el) return;
+  const recents = isDataStored() ? await listRecentSchemas() : [];
+  el.replaceChildren();
+  el.hidden = recents.length === 0;
+  if (recents.length === 0) return;
+  el.append('Reopen: ');
+  for (const recent of recents) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'recent-schema-btn';
+    btn.textContent = recent.name;
+    btn.title = `Loaded ${new Date(recent.openedAt).toLocaleString()}`;
+    btn.addEventListener('click', () => {
+      const reading = toolbar.readSchemaFolder(recent.handle).catch(async (err) => {
+        if (err?.name !== 'NotFoundError') throw err;
+        await deleteRecentSchema(recent.id);
+        await showRecentSchemas();
+        throw new Error(`"${recent.name}" is no longer where it was: it has been moved, renamed or deleted.`);
+      });
+      toolbar.loadPickedSchema(reading, loadSchema);
+    });
+    el.append(btn);
+  }
+}
+
+/**
  * "Store my data in this browser" — the user's choice whether anything from
  * their schemas, files or entries is kept: last-used schema, per-schema
  * settings, packaging values, loaded profiles, and autosave snapshots.
@@ -865,7 +934,7 @@ function wireStoreDataToggles() {
         : '';
     const proceed = await confirmAction(
       'Stop storing data in this browser?',
-      'This deletes the last-used schema, per-schema settings, packaging values and loaded profiles stored in this browser, and stores nothing more.' +
+      'This deletes the last-used schema, recent folders, per-schema settings, packaging values and loaded profiles stored in this browser, and stores nothing more.' +
         snapshotText +
         '\n\nWhat is open now keeps working until the page closes. Autosave and crash recovery stay off until this is turned back on. Theme, zoom and layout are still remembered.',
       { confirmLabel: 'Delete and stop storing' }
@@ -873,6 +942,7 @@ function wireStoreDataToggles() {
     if (!proceed) return;
     setDataStored(false);
     await autosaveUi.setDataStorage(false);
+    await deleteAllRecentSchemas();
     toolbar.setStatus('Not storing data in this browser');
   }
 
@@ -892,6 +962,7 @@ function wireStoreDataToggles() {
       } finally {
         sync();
         showLastSchemaHint();
+        showRecentSchemas();
       }
     });
   }
@@ -914,6 +985,7 @@ function init() {
   wireStorageNotice();
   wireStoreDataToggles();
   showLastSchemaHint();
+  showRecentSchemas();
 
   toolbar.wireToolbar({
     onSchemaFilesSelected: loadSchema,
@@ -940,6 +1012,7 @@ function init() {
   debugUi.wireDebug({ appState });
   packagingUi.wirePackaging({ appState, buildPacketXml: buildCurrentPacketXml, withBusyOverlay, onPacketWritten: rememberWrittenDocument });
   schemaSettingsUi.wireSchemaSettings({ appState });
+  deepLinkUi.wireDeepLinks({ appState });
   schemaDiffUi.wireSchemaDiff({
     appState,
     withBusyOverlay,
@@ -959,6 +1032,11 @@ function init() {
   document.getElementById('fill-all-btn')?.addEventListener('click', () => fillWholeForm({}));
   document.getElementById('fill-required-btn')?.addEventListener('click', () => fillWholeForm({ requiredOnly: true }));
   document.getElementById('clear-all-btn')?.addEventListener('click', () => clearActiveForm());
+
+  // C.4 offline app. Not over file://, where service workers don't exist anyway.
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js').catch((err) => console.warn('[app] offline support unavailable', err));
+  }
 }
 
 init();
