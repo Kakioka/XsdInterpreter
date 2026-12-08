@@ -5,10 +5,12 @@
 
 import { isBusyOverlayVisible } from './modal.js';
 import { search as runSearch, staticPathOf, highlightCandidatePaths } from '../core/searchService.js';
+import { expandAncestors } from './collapse.js';
 
 let _appState = null;
 let _switchToForm = null;
 let _lastHighlighted = null;
+let _returnFocus = null; // where focus was when the panel opened (§26)
 
 /**
  * @param {{appState: object, switchToForm: (instanceKey:import('../core/formEngine.js').FormInstanceKey) => void}} ctx
@@ -66,12 +68,17 @@ export function wireSearch({ appState, switchToForm }) {
 }
 
 export function openSearchPanel() {
-  document.getElementById('search-panel')?.classList.remove('hidden');
+  const panel = document.getElementById('search-panel');
+  if (panel && !panel.contains(document.activeElement)) _returnFocus = document.activeElement;
+  panel?.classList.remove('hidden');
 }
 
 export function closeSearchPanel() {
-  document.getElementById('search-panel')?.classList.add('hidden');
+  const panel = document.getElementById('search-panel');
+  const hadFocus = panel?.contains(document.activeElement);
+  panel?.classList.add('hidden');
   clearHighlight();
+  if (hadFocus) _returnFocus?.focus();
 }
 
 function renderResults(results, listEl) {
@@ -89,7 +96,13 @@ function renderResults(results, listEl) {
     fieldLabel.textContent = result.label;
 
     li.append(formLabel, fieldLabel);
+    li.tabIndex = 0; // §26: reachable and activatable from the keyboard
     li.addEventListener('click', () => navigateToResult(result));
+    li.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      navigateToResult(result);
+    });
     listEl.appendChild(li);
   }
 }
@@ -123,11 +136,11 @@ function setSearchStatus(text) {
   el.hidden = !text;
 }
 
-/** Has a layout box — false for anything under a `display: none` ancestor
- *  (an unselected radio branch). `offsetParent` would also say null for the
- *  position:fixed case, which is why this asks for client rects instead. */
+/** False under an unselected radio branch (its inline `display: none`). A
+ *  collapsed container (backlog D.5) still counts: it is expanded on arrival. */
 function isRendered(el) {
-  return el.getClientRects().length > 0;
+  for (let a = el; a; a = a.parentElement) if (a.style.display === 'none') return false;
+  return true;
 }
 
 /**
@@ -160,6 +173,7 @@ function highlightResult(rootEl, result) {
   for (const [depth, candidate] of candidates.entries()) {
     const target = (byStaticPath.get(candidate.toLowerCase()) ?? []).find(isRendered);
     if (!target) continue;
+    expandAncestors(target);
     target.scrollIntoView({ behavior: 'smooth', block: 'center' });
     target.classList.add('search-highlight');
     _lastHighlighted = target;

@@ -2317,9 +2317,26 @@ None of this blocks building the tool against the sample schema now — it's the
 
 ---
 
-## 26. Accessibility (Deferred)
+## 26. Accessibility and navigation aids
 
-Explicitly deferred to a later pass, by decision — not an oversight. Revisit once the core tool is working end-to-end. At minimum, expect to cover: ARIA roles/labels for the custom `.radio-group` widget (it isn't a native fieldset/radio DOM pattern with implicit semantics beyond the `<input type="radio">` itself), keyboard navigation and focus management for the repeating-section add/remove flow, focus handling when the validation panel or search panel opens/closes, and color-only R/G/Y completeness signaling (§9) needing a non-color-dependent cue (e.g. an icon or text label) for colorblind users and screen readers.
+(`dev/IMPROVEMENT_BACKLOG.md` D.1, D.2, D.5; `dev/IMPLEMENTATION_ORDER.md` Phase 12.)
+
+**Non-color completeness cues.** Every R/G/Y color also says itself in words, in CSS generated content, which joins the accessible name of the element it is on:
+
+- A group's `legend`, a radio group's header: ` ⚠ incomplete` / ` ✓ complete` / ` ○ optional`. A repeating instance carries the same text at its top right.
+- A Red leaf's label gains ` ⚠` (after the ` *` of a required one). Green and Yellow leaves need no mark: filled, and empty without an asterisk, already read as such.
+
+**Fields.** Each leaf's `<label>` is tied to its control (`for` = the control's generated id). The control carries `aria-required="true"` when the element is required and not `fixed`, `aria-describedby` naming its format hint, error text and documentation, and `aria-invalid="true"` while its value fails field validation (§16) — format only; an empty required field is incomplete, not invalid (§22 invariant 4).
+
+**Radio groups.** `.radio-group` is `role="radiogroup"`, labelled by its header, `aria-required` when the choice is required. The native radios already give arrow-key selection.
+
+**Focus.**
+- Add on a repeating section focuses the new row's first control; Remove moves focus to the neighbouring row's Remove button, or to Add when none is left. Each Remove button is labelled `Remove <section label>`.
+- Validate moves focus into the panel (the first error, or the close button when clean). Error rows and search results are focusable and activate on Enter/Space. Escape or the close button closes either panel and returns focus to where it was when the panel opened — only if focus was still inside the panel.
+
+**Next incomplete (D.2).** Toolbar **Next Incomplete** and **F8** go to the next problem after the focused control (**Shift+F8**: the previous one before it, the same walk in reverse — previous forms, wrapping round to the current form's bottom): the errors `validateSchema` reports for the current form (completeness, format, occurrence, choice — not unmatched XML, which has no control), resolved to their rendered elements and taken in document order. When the current form has none after the focus, it continues with the following forms in manifest order, wrapping round to the current form's top. Landing is the validation click-through's highlight: flash, scroll, focus on the first shown control (a section with no rows offers its Add button). With nothing left anywhere, the status line says so. Because it reuses Validate's walk, the two never disagree, and it is activation-gated like coloring (§22 invariant 30).
+
+**Collapsible containers (D.5).** A group's legend and a repeating section's heading are disclosure buttons (`aria-expanded`). Collapsing adds `.collapsed`, and CSS hides everything but the heading — the content is never removed, since the coloring index (§9) and the control registry hold its nodes. The color badge stays on the heading. Which containers are collapsed is remembered per form instance for the session (`js/ui/collapse.js`, keyed by runtime `data-path`) and re-applied after each render of that form; a jump from validation, next-incomplete, search or a deep link expands every collapsed container around its target.
 
 ---
 

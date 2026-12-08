@@ -626,15 +626,38 @@ carries no directory entries), Firefox/Safari fallbacks, install prompt.
 
 ---
 
-## Phase 12 — Accessibility and remaining UX polish
+## Phase 12 — Accessibility and remaining UX polish — **DONE**
 
-- **B D.2** — "jump to next incomplete field." Flagged in the backlog as "probably the single
-  highest-impact UX addition for real data entry" and depends on nothing but correct coloring
-  (Phase 1) — pull this earlier than Phase 12 if a quick, high-visibility win is wanted sooner.
-- **B D.1** — non-color completeness cues, ARIA roles/labels, focus management (spec §26).
-- **B D.5** — collapsible containers. Must use `hidden`/`display`, never unmount — coloring's DOM
-  index and `registerControlsUnder` depend on nodes staying put (same constraint Phase 7's B.1
-  work needs to respect if it changes how controls are registered).
+- ~~**B D.2**~~ — Next Incomplete (toolbar, F8; Shift+F8 goes back): `validation.js`
+  `jumpToNextIncomplete`, over `validateSchema`'s errors, current form from the focus on, then
+  later (earlier) forms, wrapping round.
+- ~~**B D.1**~~ — CSS text badges (`⚠ incomplete` / `✓ complete` / `○ optional`) on legends,
+  radio headers and repeating instances, `⚠` on a Red leaf's label; label `for`,
+  `aria-required`, `aria-invalid` (format only), `aria-describedby`; `role="radiogroup"`; focus
+  after Add/Remove; panels take focus, Escape closes, focus returns; list rows keyboard-activatable.
+- ~~**B D.5**~~ — `js/ui/collapse.js`: legend / repeating heading become disclosure buttons;
+  `.collapsed` hides by CSS; remembered per form instance; every jump expands its way in.
+- Spec §26 rewritten from "Deferred" to the behavior above.
+
+**Decisions taken:**
+
+- **Next Incomplete walks Validate's errors, not the painted colors.** One source, so the two
+  can't disagree, and it reaches forms that aren't rendered. It includes format, occurrence and
+  choice errors — all of them Red.
+- **Badges are CSS generated content**, keyed on the existing color classes: no JS, and browsers
+  fold it into the accessible name of the fieldset / label.
+- **Collapse state is session memory, not persisted** — it isn't user data, and a stale set from
+  another session would hide things unexpectedly. Keyed by runtime path; removing a repeating row
+  can shift a remembered collapse onto its successor (a `shortcut:` comment in `collapse.js`).
+- **Shift+F8 is keyboard only** — the toolbar keeps one button; its tooltip names both keys.
+
+**Verified** in headless Edge over the DevTools protocol (a scratch script, not committed, sample
+schemas served through a stubbed `showDirectoryPicker`): labels/ids/describedby on all 19 header
+fields, aria-required, a named radiogroup, badge text on Red/Yellow containers and a Red leaf, F8
+moving forward through all four forms without sticking, collapse hiding without unmounting and
+surviving a form switch, a deep link / search result (by keyboard) expanding a collapsed section,
+Validate focusing the panel and Escape returning focus, Add/Remove focus, no console errors.
+**Not verified:** a real screen reader, Firefox/Safari (`:has()` needs Firefox 121+).
 
 ---
 

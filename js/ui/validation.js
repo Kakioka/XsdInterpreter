@@ -24,6 +24,9 @@
 
 import { validateFieldValue, analyzeForm } from '../core/coloringService.js';
 import { FormInstanceKey, keyOf, createEmptyFormState } from '../core/formEngine.js';
+import { expandAncestors } from './collapse.js';
+import { setStatus } from './toolbar.js';
+import { isBusyOverlayVisible } from './modal.js';
 
 export { validateFieldValue as validateField };
 
@@ -78,6 +81,7 @@ const KIND_LABELS = { completeness: 'Missing', format: 'Invalid', occurrence: 'C
 
 let _appState = null;
 let _switchToForm = null;
+let _returnFocus = null; // where focus was when the panel opened (§26)
 
 /**
  * @param {{appState: object, switchToForm: (instanceKey:import('../core/formEngine.js').FormInstanceKey) => void}} ctx
@@ -91,6 +95,15 @@ export function wireValidation({ appState, switchToForm }) {
   _switchToForm = switchToForm;
   document.getElementById('validate-btn')?.addEventListener('click', runValidationFromToolbar);
   document.getElementById('close-validation-btn')?.addEventListener('click', closeValidationPanel);
+  document.getElementById('validation-panel')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeValidationPanel();
+  });
+  document.getElementById('next-incomplete-btn')?.addEventListener('click', () => jumpToNextIncomplete());
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'F8' || e.ctrlKey || e.altKey || e.metaKey || isBusyOverlayVisible()) return;
+    e.preventDefault();
+    jumpToNextIncomplete(e.shiftKey); // Shift+F8 goes back
+  });
 }
 
 function runValidationFromToolbar() {
@@ -102,7 +115,11 @@ function runValidationFromToolbar() {
 }
 
 export function closeValidationPanel() {
-  document.getElementById('validation-panel')?.classList.add('collapsed');
+  const panel = document.getElementById('validation-panel');
+  if (!panel || panel.classList.contains('collapsed')) return;
+  const hadFocus = panel.contains(document.activeElement);
+  panel.classList.add('collapsed');
+  if (hadFocus) _returnFocus?.focus();
 }
 
 function renderResults(errors) {
@@ -111,6 +128,7 @@ function renderResults(errors) {
   const panelEl = document.getElementById('validation-panel');
   if (!listEl || !summaryEl || !panelEl) return;
   listEl.innerHTML = '';
+  if (!panelEl.contains(document.activeElement)) _returnFocus = document.activeElement;
 
   if (errors.length === 0) {
     summaryEl.textContent = 'Clean bill of health — no validation errors.';
@@ -119,6 +137,7 @@ function renderResults(errors) {
     li.textContent = 'All loaded forms pass validation.';
     listEl.appendChild(li);
     panelEl.classList.remove('collapsed');
+    document.getElementById('close-validation-btn')?.focus();
     return;
   }
 
@@ -156,12 +175,19 @@ function renderResults(errors) {
       pathEl.textContent = err.path;
 
       li.append(badge, message, pathEl);
+      li.tabIndex = 0; // §26: reachable and activatable from the keyboard
       li.addEventListener('click', () => navigateToError(err));
+      li.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        navigateToError(err);
+      });
       listEl.appendChild(li);
     }
   }
 
   panelEl.classList.remove('collapsed');
+  listEl.querySelector('.validation-error')?.focus();
 }
 
 function navigateToError(err) {
@@ -177,22 +203,74 @@ export function navigateToField(targetKey, path) {
   }
   // switchToForm rebuilds #form-content-host synchronously, so the target
   // element (if any) already exists by the time this next line runs.
-  highlightPath(document.getElementById('form-content-host'), path);
+  const target = findPathTarget(document.getElementById('form-content-host'), path);
+  if (target) highlightTarget(target);
 }
 
-function highlightPath(rootEl, path) {
-  if (!rootEl || !path) return;
+/** The rendered element for runtime `path` — a field, radio group, section or instance. */
+function findPathTarget(rootEl, path) {
+  if (!rootEl || !path) return null;
   const quoted = CSS.escape(path); // a deep link's path is whatever the URL says
-  const target =
+  return (
     rootEl.querySelector(`[data-path="${quoted}"]`) ||
     rootEl.querySelector(`[data-choice-path="${quoted}"]`) ||
-    rootEl.querySelector(`[data-instance-path="${quoted}"]`);
-  if (!target) return;
+    rootEl.querySelector(`[data-instance-path="${quoted}"]`)
+  );
+}
+
+function highlightTarget(target) {
+  expandAncestors(target); // backlog D.5: a jump opens what it lands in
   target.scrollIntoView({ behavior: 'smooth', block: 'center' });
   target.classList.remove('validation-flash');
   void target.offsetWidth; // force reflow so re-clicking the same error restarts the flash
   target.classList.add('validation-flash');
   target.addEventListener('animationend', () => target.classList.remove('validation-flash'), { once: true });
-  const input = target.matches('input, select') ? target : target.querySelector('input, select');
+  // The first control actually shown — a section with no rows offers its Add button.
+  const input = target.matches('input, select') ? target : [...target.querySelectorAll('input, select, .add-btn')].find((el) => el.getClientRects().length);
   input?.focus({ preventScroll: true });
+}
+
+// ---------------------------------------------------------------------------
+// Next incomplete field (backlog D.2)
+// ---------------------------------------------------------------------------
+
+const follows = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+/**
+ * Moves to the next problem after the focused field (`backward`: the previous one before it) — the same activation-gated
+ * walk Validate reports (validateSchema), so the two never disagree — and on
+ * into the later forms, wrapping round to the first. Unmatched XML fields are
+ * left out: there is nothing on the form to go to.
+ */
+export function jumpToNextIncomplete(backward = false) {
+  const keys = _appState?.manifest ? _appState.instanceKeys : [];
+  if (!keys.length) return;
+  _appState.formEngine.flushRegisteredControls(); // the field being typed in counts
+  const states = _appState.formEngine.getAllFormStates();
+  const host = document.getElementById('form-content-host');
+  const active = host?.contains(document.activeElement) ? document.activeElement : null;
+  const start = Math.max(0, keys.findIndex((k) => k.equals(_appState.currentInstanceKey)));
+  const step = backward ? -1 : 1;
+  const ahead = backward ? (after, el) => follows(el, after) : follows;
+
+  // i = 0 is the current form from the focus on (from the top without one —
+  // the bottom going back); i = keys.length wraps round to it again for the
+  // rest of it.
+  for (let i = 0; i <= keys.length; i++) {
+    if (i === keys.length && !active) break;
+    const key = keys[(((start + step * i) % keys.length) + keys.length) % keys.length];
+    const after = i === 0 ? active : null;
+    const errors = validateSchema([key], states, _appState.schemaParser).filter((e) => e.kind !== 'unmatched');
+    if (!errors.length) continue;
+    if (!_appState.currentInstanceKey?.equals(key)) _switchToForm(key);
+    const targets = errors
+      .map((e) => findPathTarget(host, e.path))
+      .filter((el) => el && (!after || (!el.contains(after) && ahead(after, el))))
+      .sort((a, b) => (ahead(a, b) ? -1 : 1)); // nearest first, in the direction of travel
+    if (targets.length) {
+      highlightTarget(targets[0]);
+      return;
+    }
+  }
+  setStatus('Nothing left to fill in — every form is complete.');
 }

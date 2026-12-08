@@ -44,6 +44,7 @@ const APP_SHELL = [
   'js/ui/controlFactory.js',
   'js/ui/debug.js',
   'js/ui/deepLink.js',
+  'js/ui/collapse.js',
   'js/ui/dialogs.js',
   'js/ui/errorBoundary.js',
   'js/ui/formRenderer.js',

@@ -341,7 +341,9 @@ colleagues reviewing the same packet — impossible in the desktop app. Cheap, g
 
 ## D. UX improvements over the original
 
-### D.1 R/G/Y completeness is signaled by color alone
+### D.1 R/G/Y completeness is signaled by color alone — **DONE**
+
+*Phase 12 of `dev/IMPLEMENTATION_ORDER.md`: text badges on containers and Red leaves, labels tied to controls, `aria-required`/`aria-invalid`/`aria-describedby`, `role="radiogroup"`, focus management for add/remove and both panels (spec §26).*
 
 Deferred in spec §26 (Accessibility), and the WPF app had no accessibility story either — so
 this is an improvement, not a parity gap. The core completeness signal, the thing the whole tool
@@ -352,7 +354,9 @@ containers, `aria-invalid` + `aria-describedby` on fields. Also in §26's scope:
 the custom `.radio-group` widget, focus management when panels open/close, and keyboard handling
 for repeating add/remove.
 
-### D.2 "Jump to next incomplete field"
+### D.2 "Jump to next incomplete field" — **DONE**
+
+*Phase 12: toolbar Next Incomplete and F8 (Shift+F8 back), over Validate's own error walk, continuing across forms (spec §26).*
 
 R/G/Y tells you *that* a 400-field form is incomplete, not *where*. Users currently scroll
 hunting for red. The coloring pass already computes the full color map — the next red leaf in
@@ -375,7 +379,9 @@ parsed pattern: an example value ("e.g. `123-45-6789`"), an input mask or
 `inputmode`/`autocomplete` hint, and inline format text under the field rather than only an
 error after the fact. Turns a format rule from a post-hoc complaint into guidance.
 
-### D.5 Collapsible containers / progressive disclosure
+### D.5 Collapsible containers / progressive disclosure — **DONE**
+
+*Phase 12: legend / heading disclosure buttons, remembered per form instance for the session, expanded by every jump (spec §26).*
 
 Large generated forms render as one enormous scroll. Collapsible containers that remember their state
 per form, with auto-expand on a search or validation jump, would help — note that collapsing

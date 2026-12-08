@@ -22,6 +22,11 @@ import { hasPathPrefix, instancePath } from '../core/parser.js';
 import { FieldValueChangeAction, RadioBranchSwapAction, RepeatingInstanceAddAction, RepeatingInstanceRemoveAction } from '../core/undoService.js';
 import { fieldSizeCategory, fieldSizeLookup } from '../core/facets.js';
 import { formatGuidance } from '../core/patternDescriber.js';
+import { collapseToggle } from './collapse.js';
+
+/** A document-unique id, for label/aria-* references (§26). */
+let lastId = 0;
+const newId = () => `xf-${++lastId}`;
 
 /** The loaded schema's field size overrides (§7 "Field Sizing"), lowercased keys. */
 let fieldSizeOverrides = {};
@@ -100,7 +105,7 @@ function buildGroupContainer(element, formEngine, depth, undoService) {
   fieldset.dataset.schemaPath = element.elementPath;
 
   const legend = document.createElement('legend');
-  legend.textContent = element.resolvedLabel;
+  legend.append(collapseToggle(fieldset, element.resolvedLabel)); // backlog D.5
   appendChangeBadge(legend, element);
   fieldset.appendChild(legend);
 
@@ -135,7 +140,7 @@ function buildRepeatingSection(element, formEngine, depth, undoService) {
   wrapper.dataset.path = element.elementPath;
 
   const heading = document.createElement('h4');
-  heading.textContent = element.resolvedLabel;
+  heading.append(collapseToggle(wrapper, element.resolvedLabel)); // backlog D.5
   appendChangeBadge(heading, element);
   wrapper.appendChild(heading);
 
@@ -157,6 +162,7 @@ function buildRepeatingSection(element, formEngine, depth, undoService) {
     if (undoService?.isReplaying) return; // §22 invariant 13 — defensive; Add is only ever user-clicked
     const { instanceDiv, removeBtn } = appendRepeatingInstance(element, formEngine, instancesContainer, depth, undoService);
     registerControlsUnder(instanceDiv, formEngine);
+    instanceDiv.querySelector('input, select')?.focus(); // §26: keyboard users land in the row they added
     wireRemoveButton(removeBtn, element, formEngine, instancesContainer, instanceDiv, undoService);
     const addedIndex = instancesContainer.children.length - 1;
     formEngine.setRepeatingInstanceCount(wrapper.dataset.path, instancesContainer.children.length);
@@ -204,6 +210,7 @@ function appendRepeatingInstance(element, formEngine, instancesContainer, depth,
   removeBtn.type = 'button';
   removeBtn.classList.add('remove-btn');
   removeBtn.textContent = 'Remove';
+  removeBtn.setAttribute('aria-label', `Remove ${element.resolvedLabel}`);
   instanceDiv.appendChild(removeBtn);
 
   instancesContainer.appendChild(instanceDiv);
@@ -228,7 +235,10 @@ function wireRemoveButton(removeBtn, element, formEngine, instancesContainer, in
     // §22 invariant 10: purge stored state BEFORE removing the DOM element.
     formEngine.unregisterControlsUnderPath(instancePath);
     formEngine.purgeValuesUnderPathPrefix(instancePath);
+    // §26: focus would otherwise fall to <body>; keep it on the list.
+    const nextFocus = (instanceDiv.nextElementSibling ?? instanceDiv.previousElementSibling)?.querySelector(':scope > .remove-btn') ?? instancesContainer.nextElementSibling;
     instanceDiv.remove();
+    nextFocus?.focus();
     reindexInstances(formEngine, instancesContainer);
     formEngine.setRepeatingInstanceCount(sectionPath(instancesContainer), instancesContainer.children.length);
     formEngine.setDirty(true);
@@ -324,6 +334,10 @@ function buildRadioGroup(element, formEngine, depth, undoService) {
   wrapper.dataset.choicePath = element.elementPath;
 
   const header = document.createElement('label');
+  header.id = newId();
+  wrapper.setAttribute('role', 'radiogroup'); // §26: the native radios inside get a named group
+  wrapper.setAttribute('aria-labelledby', header.id);
+  if (element.isRequired) wrapper.setAttribute('aria-required', 'true');
   header.classList.add('radio-group-header');
   header.textContent = element.resolvedLabel;
   appendChangeBadge(header, element);
@@ -518,6 +532,9 @@ function buildLeafControl(element, formEngine, depth, undoService) {
   colorBorder.classList.add('color-border'); // js/ui/coloring.js paints R/G/Y here (§9)
 
   const input = controlFactory.create(element);
+  input.id = newId();
+  label.htmlFor = input.id;
+  if (element.isRequired && element.fixedValue == null) input.setAttribute('aria-required', 'true');
 
   // §16 "Field-Level Validation": error text below the input, input border
   // set to the incomplete color — a distinct visual concern from the
@@ -526,10 +543,13 @@ function buildLeafControl(element, formEngine, depth, undoService) {
   const errorText = document.createElement('span');
   errorText.classList.add('field-error');
   errorText.hidden = true;
+  errorText.id = newId();
 
   function runFieldValidation() {
     const result = validateField(controlFactory.getControlValue(input, element), element);
     input.classList.toggle('invalid', !result.valid);
+    if (result.valid) input.removeAttribute('aria-invalid');
+    else input.setAttribute('aria-invalid', 'true'); // format only — completeness is not invalidity (§22 invariant 4)
     errorText.textContent = result.valid ? '' : result.message;
     errorText.hidden = result.valid;
     return result;
@@ -593,21 +613,28 @@ function buildLeafControl(element, formEngine, depth, undoService) {
 
   // Backlog D.4: what the format is, before the user gets it wrong — only when
   // the describer can say it in words (never a raw regex).
+  const describedBy = [];
   const guidance = formatGuidance(element);
   if (guidance) {
     const hint = document.createElement('span');
     hint.classList.add('field-hint');
     hint.textContent = guidance.text;
+    hint.id = newId();
+    describedBy.push(hint.id);
     wrapper.append(hint);
   }
   wrapper.append(errorText);
+  describedBy.push(errorText.id);
 
   if (element.documentation) {
     const tooltip = document.createElement('span');
     tooltip.classList.add('tooltip');
     tooltip.textContent = element.documentation;
+    tooltip.id = newId();
+    describedBy.push(tooltip.id);
     wrapper.append(tooltip);
   }
+  input.setAttribute('aria-describedby', describedBy.join(' '));
 
   // See the file-level comment: registration is centralized in registerControlsUnder,
   // not done here, so it always happens after any repeating-instance path rewriting.

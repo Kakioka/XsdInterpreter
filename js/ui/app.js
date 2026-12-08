@@ -40,6 +40,7 @@ import * as schemaSettingsUi from './schemaSettings.js';
 import * as autosaveUi from './autosave.js';
 import * as schemaDiffUi from './schemaDiff.js';
 import * as deepLinkUi from './deepLink.js';
+import { restoreCollapsed } from './collapse.js';
 import { installErrorBoundary } from './errorBoundary.js';
 import { computeSchemaKey, migrateLegacyCounts, addRecentSchema, listRecentSchemas, deleteRecentSchema, deleteAllRecentSchemas } from '../core/autosaveStore.js';
 import { findInstanceIdAttribute, generateInstanceId } from '../core/instanceIdentity.js';
@@ -357,6 +358,7 @@ function switchToForm(instanceKey, mutateState) {
 
   const formEl = formRenderer.renderForm(schemaElement, appState.formEngine, 0, appState.undoService);
   formRenderer.inflateRepeatingSections(formEl, appState.formEngine);
+  restoreCollapsed(formEl, instanceKey); // backlog D.5
 
   const host = document.getElementById('form-content-host');
   host.innerHTML = '';

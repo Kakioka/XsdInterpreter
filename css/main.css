@@ -601,6 +601,55 @@ fieldset.group-container.color-yellow,
   border-left: 4px solid var(--coloring-optional);
 }
 
+/* §26 / backlog D.1: every color also says itself in words, for colorblind
+ * users and screen readers (generated content joins the accessible name of the
+ * fieldset, radio group or label it is on). A leaf only marks Red: Green and
+ * Yellow leaves already read as filled and as empty-without-an-asterisk. */
+fieldset.group-container.color-red > legend::after,
+.radio-group.color-red > .radio-group-header::after,
+.repeating-instance.color-red::before { content: " \26A0  incomplete"; } /* an escape eats one space */
+fieldset.group-container.color-green > legend::after,
+.radio-group.color-green > .radio-group-header::after,
+.repeating-instance.color-green::before { content: " \2713  complete"; }
+fieldset.group-container.color-yellow > legend::after,
+.radio-group.color-yellow > .radio-group-header::after,
+.repeating-instance.color-yellow::before { content: " \25CB  optional"; }
+
+:is(fieldset.group-container, .radio-group) > :is(legend, .radio-group-header)::after,
+.repeating-instance::before {
+  font-size: 11px;
+  font-weight: normal;
+  color: var(--secondary-text);
+}
+
+.repeating-instance::before {
+  display: block;
+  flex-basis: 100%; /* its own row in wrap mode */
+  text-align: right;
+}
+
+.field-wrapper:has(> .field-control > .color-border.color-red) > label::after { content: " \26A0"; }
+.field-wrapper:has(> .field-control > .color-border.color-red) > label.required::after { content: " * \26A0"; }
+
+/* Backlog D.5: a legend / repeating-section heading is a disclosure button
+ * (js/ui/collapse.js). Collapsed content is hidden, never removed. */
+.collapse-toggle {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.collapse-toggle::before { content: "\25BE  "; }
+.collapse-toggle[aria-expanded="false"]::before { content: "\25B8  "; }
+
+fieldset.group-container.collapsed > :not(legend),
+.repeating-section.collapsed > :not(h4) {
+  display: none;
+}
+
 .field-wrapper .tooltip {
   /* Forced onto its own line under the label — same flex-basis:100% trick
    * .field-error already uses below — instead of trailing .field-control on
