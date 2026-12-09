@@ -2,8 +2,8 @@
 //
 // Backs the §20 step 6/9 "Multiple possible root files/elements found" case
 // in app.js's Schema Load Flow. Originally a window.prompt() the user had to
-// retype a filename into by hand; this renders a real dropdown of the
-// detected candidates instead. Built into the <dialog
+// retype a filename into by hand; this renders a themed list box of the
+// detected candidates instead. Also backs the sidebar's "+ Add" form picker. Built into the <dialog
 // id="choose-root-dialog-overlay"> in index.html each time it is shown, and
 // opened with modal.js — it is asked from inside withBusyOverlay, and the top
 // layer puts it above the busy overlay without further arrangement.
@@ -40,6 +40,16 @@ function buildDialog(overlay) {
   body.id = 'choose-root-dialog-body';
   const select = document.createElement('select');
   select.id = 'choose-root-dialog-select';
+  // Double-click or Enter on a list-box row picks it, like a file dialog.
+  select.addEventListener('dblclick', (e) => {
+    if (e.target instanceof HTMLOptionElement) settle(select.value);
+  });
+  select.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      settle(select.value);
+    }
+  });
   body.appendChild(select);
 
   const footer = document.createElement('div');
@@ -60,7 +70,7 @@ function buildDialog(overlay) {
 
 /** Same contract as the old window.prompt-based chooseOne it replaces:
  *  candidates.length === 1 → auto-pick, no dialog shown. 0 → message + null.
- *  >1 → a dropdown of the detected candidates with OK/Cancel; resolves to the
+ *  >1 → a list box of the detected candidates with OK/Cancel; resolves to the
  *  chosen candidate, or null if cancelled/closed. `initial`, when it is one of
  *  the candidates, is preselected (Switch Root passes the current root). */
 export async function chooseOne(candidates, emptyMessage, multipleMessage, initial = null) {
@@ -80,13 +90,17 @@ export async function chooseOne(candidates, emptyMessage, multipleMessage, initi
   buildDialog(overlay);
   document.getElementById('choose-root-dialog-title').textContent = multipleMessage;
   const select = document.getElementById('choose-root-dialog-select');
+  // A list box (size > 1), not a drop-down: a drop-down's popup is drawn by
+  // the OS, so it ignores the theme and grows as wide as the longest label.
+  select.size = Math.min(Math.max(candidates.length, 2), 12);
   for (const candidate of candidates) {
     const opt = document.createElement('option');
     opt.value = candidate;
     opt.textContent = candidate;
+    opt.title = candidate; // the full label, where a long one is cut off
     select.appendChild(opt);
   }
-  if (candidates.includes(initial)) select.value = initial;
+  select.value = candidates.includes(initial) ? initial : candidates[0];
   select.autofocus = true;
   openModal(overlay, { onDismiss: () => settle(null) });
 

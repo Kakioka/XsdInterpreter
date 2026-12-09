@@ -1343,7 +1343,7 @@ dialog::backdrop {
  * withBusyOverlay; being opened later, it stacks above the busy overlay in
  * the top layer. */
 #choose-root-dialog {
-  width: 420px;
+  width: 560px;
   max-width: 92vw;
   display: flex;
   flex-direction: column;
@@ -1373,9 +1373,41 @@ dialog::backdrop {
   padding: 14px;
 }
 
+/* A list box (chooseRootDialog.js sets size), so it is drawn in-page and
+ * follows the theme; a long label is cut at the dialog edge (full text in
+ * its tooltip). */
 #choose-root-dialog-select {
   width: 100%;
   max-width: none;
+  padding: 4px;
+  overflow-y: auto;
+  background: var(--control-background);
+  color: var(--primary-text);
+  border: 1px solid var(--control-border);
+  border-radius: 4px;
+}
+
+#choose-root-dialog-select:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
+}
+
+#choose-root-dialog-select option {
+  padding: 6px 8px;
+  border-radius: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#choose-root-dialog-select option:hover {
+  background: var(--window-background);
+}
+
+/* Chrome greys out the selected row while the list box is unfocused; keep the
+ * theme's selection color either way. */
+#choose-root-dialog-select option:checked {
+  background: var(--selection-background) linear-gradient(var(--selection-background), var(--selection-background));
+  color: var(--selection-text);
 }
 
 #choose-root-dialog-footer {

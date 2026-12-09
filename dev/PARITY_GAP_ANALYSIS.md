@@ -243,6 +243,11 @@ round-trip is stable.
 selection against the cached `flatDoc` through `activateRootElement`, the half of `loadSchema`
 it now shares. The text below describes the state before.*
 
+*Correction (2026-12-08): WPF's SwitchRoot re-picks the root **file** (`DetectAllRoots`) and
+re-flattens — the description below misread it. Phase 4 offered only root elements, so a set
+with several root files (e.g. HIIndividual2025) said "only one root". `switchRoot` now asks for
+the root file (re-flattening from the cached `fileTextMap`), then the root element.*
+
 `index.html` ships a "Switch Root" File-menu item. No module references `switch-root` anywhere
 in `js/` — the button is enabled by `setSchemaDependentButtonsEnabled` and then does nothing.
 The WPF counterpart (`MainWindow.SchemaLoading.cs` SwitchRoot) re-runs root selection against

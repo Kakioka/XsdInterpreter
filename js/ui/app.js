@@ -251,30 +251,42 @@ function activateRootElement(rootElementName) {
 }
 
 /**
- * File → Switch Root (parity 1.6): pick a different root element from the
- * already-loaded schema set without re-reading the folder. Like the WPF
- * app's SwitchRoot, this starts the new root blank and clears undo history.
+ * File → Switch Root (parity 1.6): pick a different root schema FILE and/or
+ * root element from the already-read folder without re-reading it — the same
+ * two choices loadSchema asks. Like the WPF app's SwitchRoot (which re-picks
+ * the root file and re-flattens), this starts the new root blank and clears
+ * undo history.
  *
  * The current root's work isn't lost: autosave snapshots are keyed per root
- * element, so it is flushed under the current key first and offered back on
- * switching to that root again.
+ * file + element, so it is flushed under the current key first and offered
+ * back on switching to that root again.
  */
 async function switchRoot() {
   if (!appState.flatDoc || !appState.schemaSource) return;
-  const current = appState.schemaSource.rootElementName;
-  const candidates = findRootElementCandidates(appState.flatDoc);
-  if (candidates.length < 2) {
-    await showMessage(
-      'Nothing to switch to',
-      candidates.length === 1
-        ? `${candidates[0]} is the only root element this schema set declares.`
-        : 'Could not determine a root packet element — every global element is referenced by another via xs:element ref=.'
-    );
+  const { fileTextMap, rootFileName: currentFile, rootElementName: currentElement } = appState.schemaSource;
+  const fileCandidates = findRootFileCandidates(fileTextMap);
+  if (fileCandidates.length < 2 && findRootElementCandidates(appState.flatDoc).length < 2) {
+    await showMessage('Nothing to switch to', `${currentElement} is the only root this schema set declares.`);
     return;
   }
 
-  const chosen = await chooseOne(candidates, '', `Switch root element (currently ${current}):`, current);
-  if (!chosen || chosen === current) return;
+  const rootFileName =
+    fileCandidates.length < 2
+      ? currentFile
+      : await chooseOne(fileCandidates, '', `Switch root schema file (currently ${currentFile}):`, currentFile);
+  if (!rootFileName) return;
+  // Flattened into locals: appState keeps the current root until the user confirms below.
+  const flat =
+    rootFileName === currentFile
+      ? { doc: appState.flatDoc, targetNamespace: appState.targetNamespace, sourceFiles: appState.sourceFiles }
+      : await withBusyOverlay('Parsing schema…', async () => flattenFromRoot(fileTextMap, rootFileName));
+  const chosen = await chooseOne(
+    findRootElementCandidates(flat.doc),
+    'Could not determine a root packet element — every global element is referenced by another via xs:element ref=.',
+    `Switch root element (currently ${currentElement}):`,
+    currentElement
+  );
+  if (!chosen || (rootFileName === currentFile && chosen === currentElement)) return;
 
   // Any entered data counts, not just the dirty flag: a field mid-edit hasn't
   // flipped it yet, and data loaded from an XML file is clean but still on
@@ -300,6 +312,10 @@ async function switchRoot() {
 
   await autosaveUi.flushAutosave(); // under the CURRENT root's key — activateRootElement moves it
   const switched = await withBusyOverlay('Switching root…', async () => {
+    appState.flatDoc = flat.doc;
+    appState.targetNamespace = flat.targetNamespace;
+    appState.sourceFiles = flat.sourceFiles;
+    appState.schemaSource.rootFileName = rootFileName;
     activateRootElement(chosen);
     toolbar.setStatus(`Switched root to ${appState.manifest.packetName}`);
     return true;
