@@ -18,7 +18,7 @@
 //   never reach the XML. js/core/settingsStore.js remembers which ids a saved
 //   document was written with, so loading it again restores them.
 
-import { isAttribute } from './parser.js';
+import { isAttribute, matchesXmlName } from './parser.js';
 import { validateFieldValue } from './coloringService.js';
 
 /** @returns {object|null} the attribute SchemaElement that carries `formElement`'s identity */
@@ -84,7 +84,7 @@ export function assignInstanceIds(elements, formName, idAttr, remembered = []) {
     used.add(id.toLowerCase());
     ids[i] = id;
   };
-  if (idAttr) elements.forEach((el, i) => claim(i, (el.getAttribute(idAttr.elementName) ?? '').trim()));
+  if (idAttr) elements.forEach((el, i) => claim(i, (Array.from(el.attributes).find((a) => matchesXmlName(idAttr, a))?.value ?? '').trim()));
   if (remembered.length === elements.length) {
     elements.forEach((el, i) => {
       if (ids[i] === null) claim(i, remembered[i]);

@@ -21,7 +21,7 @@ import {
 import { FormEngine, FormInstanceKey, createEmptyFormState, keyOf } from '../core/formEngine.js';
 import { readPacket } from '../core/xmlReader.js';
 import { isEmpty } from '../core/coloringService.js';
-import { buildPacketXml } from '../core/xmlWriter.js';
+import { buildPacketXml, withSchemaLocation } from '../core/xmlWriter.js';
 import { buildZip } from '../core/packager.js';
 import { UndoService, FormAddAction, FormRemoveAction, FillTestDataAction, ContainerFillAction, ContainerClearAction, ClearAllAction } from '../core/undoService.js';
 import { generateValues } from '../core/testDataFiller.js';
@@ -43,7 +43,7 @@ import * as deepLinkUi from './deepLink.js';
 import * as formHistoryUi from './formHistory.js';
 import { restoreCollapsed } from './collapse.js';
 import { installErrorBoundary } from './errorBoundary.js';
-import { computeSchemaKey, migrateLegacyCounts, addRecentSchema, listRecentSchemas, deleteRecentSchema, deleteAllRecentSchemas } from '../core/autosaveStore.js';
+import { computeSchemaKey, migrateLegacyCounts, migrateRepeatingFields, addRecentSchema, listRecentSchemas, deleteRecentSchema, deleteAllRecentSchemas } from '../core/autosaveStore.js';
 import { findInstanceIdAttribute, generateInstanceId } from '../core/instanceIdentity.js';
 import {
   schemaSettingsKey,
@@ -70,6 +70,7 @@ const appState = {
   sourceFiles: null, // from flattener.flattenFromRoot — which file declared each component (§5 sourceSchemaFile)
   schemaParser: null,
   schemaSettingsKey: null, // settingsStore.js — which schema the per-schema settings belong to
+  rootAttributes: [], // the loaded document's packet-root attributes, written back on save (§10)
   xmlFileHandle: null, // C.5 — the file Save XML writes in place: the one loaded or last saved to; null = ask
   formEngine: new FormEngine(),
   undoService: new UndoService(),
@@ -223,6 +224,7 @@ function activateRootElement(rootElementName) {
   appState.formEngine.reset();
   appState.undoService.clearHistory(); // §22 invariant 23
   appState.xmlFileHandle = null; // a blank packet is no file's content
+  appState.rootAttributes = [];
   appState.instanceKeys = buildInitialInstanceKeys(appState.manifest);
   appState.currentInstanceKey = null;
 
@@ -502,7 +504,8 @@ async function loadXmlText(xmlText, fileHandle = null) {
   if (!appState.manifest) return;
   const unmatched = await withBusyOverlay('Reading XML…', async () => {
     const rememberedIds = recallInstanceIds(appState.schemaSettingsKey, xmlText);
-    const stateMap = readPacket(xmlText, appState.manifest, appState.schemaParser, rememberedIds); // key.toString() (natural case) → FormState — see xmlReader.js
+    const envelope = {};
+    const stateMap = readPacket(xmlText, appState.manifest, appState.schemaParser, rememberedIds, envelope); // key.toString() (natural case) → FormState — see xmlReader.js
     appState.formEngine.reset();
     appState.undoService.clearHistory(); // §22 invariant 23
 
@@ -526,6 +529,7 @@ async function loadXmlText(xmlText, fileHandle = null) {
     appState.instanceKeys = orderedKeys;
     appState.currentInstanceKey = null;
     appState.xmlFileHandle = fileHandle;
+    appState.rootAttributes = envelope.rootAttributes;
 
     rebuildNavTree();
     packagingUi.refreshCreatePackageButton(appState); // formEngine.reset() above doesn't fire dirtyChanged/controlValueChanged
@@ -535,11 +539,12 @@ async function loadXmlText(xmlText, fileHandle = null) {
 
     // In document order. The form column names the instance, not just the
     // form, so two copies of a repeatable form can be told apart.
-    return [...stateMap].flatMap(([keyStr, state]) => {
+    const inForms = [...stateMap].flatMap(([keyStr, state]) => {
       const key = FormInstanceKey.parse(keyStr);
       const form = key.instanceId === key.formName ? key.formName : `${key.formName} (${key.instanceId})`;
       return state.unmatchedFields.map((u) => ({ form, xmlPath: u.xmlPath, value: u.value }));
     });
+    return [...envelope.unmatched.map((u) => ({ form: appState.manifest.packetName, ...u })), ...inForms];
   });
 
   // §11 "Unmatched Fields" — shown after the overlay is down, so the form it
@@ -570,7 +575,9 @@ function restoreFromSnapshot(snapshot) {
   for (const key of keys) {
     const stored = keyOf(key);
     if (remaining.has(stored)) {
-      appState.formEngine.restoreFormState(key, migrateLegacyCounts(remaining.get(stored)));
+      const state = migrateLegacyCounts(remaining.get(stored));
+      const formElement = appState.schemaParser.parseGlobalElement(key.formName);
+      appState.formEngine.restoreFormState(key, formElement ? migrateRepeatingFields(state, formElement) : state);
       remaining.delete(stored);
     }
   }
@@ -583,6 +590,7 @@ function restoreFromSnapshot(snapshot) {
   // A snapshot from before instanceKeys were kept in manifest order may hold
   // them in add order; sorting is stable, so instances keep their own order.
   appState.instanceKeys = sortInstanceKeys(appState.manifest.sections, keys);
+  appState.rootAttributes = snapshot.rootAttributes ?? [];
   appState.currentInstanceKey = null;
 
   rebuildNavTree();
@@ -599,7 +607,9 @@ function restoreFromSnapshot(snapshot) {
 function buildCurrentPacketXml() {
   appState.formEngine.flushRegisteredControls(); // capture an in-progress edit that hasn't fired `change` yet
   const allFormStates = appState.formEngine.getAllFormStates();
-  return buildPacketXml(appState.manifest, allFormStates, appState.instanceKeys, appState.schemaParser, appState.targetNamespace);
+  const { schemaLocation } = loadSchemaSettings(appState.schemaSettingsKey);
+  const rootAttributes = withSchemaLocation(appState.rootAttributes, appState.targetNamespace, schemaLocation);
+  return buildPacketXml(appState.manifest, allFormStates, appState.instanceKeys, appState.schemaParser, appState.targetNamespace, rootAttributes);
 }
 
 /** Call once a document has actually been handed to the user (Save XML, a
@@ -625,7 +635,7 @@ async function saveXml({ saveAs = false } = {}) {
   // Package confirm, since a save can legitimately capture in-progress,
   // intentionally-incomplete work.
   appState.formEngine.flushRegisteredControls();
-  const schemaErrors = validationUi.validateSchema(appState.instanceKeys, appState.formEngine.getAllFormStates(), appState.schemaParser);
+  const schemaErrors = validationUi.validatePacket(appState);
   if (schemaErrors.length > 0) {
     const proceed = await confirmAction(
       'Save with validation issues?',

@@ -214,3 +214,20 @@ test('getElementsByTagNameNS returns a static list safe to mutate while iteratin
   assert.equal(includes.length, 2, 'the captured list must not shrink under us');
   assert.equal(doc.getElementsByTagNameNS(XS_NS, 'include').length, 0);
 });
+
+test('namespaced attributes: set by identity, declared once, prefixes looked up through ancestors', () => {
+  const doc = new DOMParser().parseFromString('<r xmlns="urn:d" xmlns:p="urn:p"><c/></r>', 'application/xml');
+  const [c] = doc.documentElement.children;
+  assert.deepEqual([c.lookupNamespaceURI(null), c.lookupNamespaceURI('p'), c.lookupNamespaceURI('zz')], ['urn:d', 'urn:p', null]);
+  c.setAttributeNS('urn:q', 'q:a', '1');
+  c.setAttributeNS('urn:q', 'q:a', '2');
+  c.setAttributeNS('urn:p', 'p:b', '3');
+  assert.equal(new XMLSerializer().serializeToString(doc.documentElement), '<r xmlns="urn:d" xmlns:p="urn:p"><c xmlns:q="urn:q" q:a="2" p:b="3"/></r>');
+});
+
+test('insertBefore places a node, and content after the root is a parse error', () => {
+  const doc = new DOMParser().parseFromString('<r><b/></r>', 'application/xml');
+  doc.documentElement.insertBefore(doc.createElement('a'), doc.documentElement.firstElementChild);
+  assert.deepEqual(doc.documentElement.children.map((el) => el.localName), ['a', 'b']);
+  assert.equal(new DOMParser().parseFromString('<r/><r/>', 'application/xml').getElementsByTagName('parsererror').length, 1);
+});

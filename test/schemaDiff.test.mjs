@@ -265,3 +265,11 @@ test('sanitizeSheetName follows Excel: no []:*?/\\, at most 31 characters, never
   assert.equal(sanitizeSheetName('x'.repeat(40)).length, 31);
   assert.equal(sanitizeSheetName(' :: '), 'Sheet1');
 });
+
+test('a change inside xs:redefine is reported, apart from the original type', () => {
+  const base = xsd('<xs:complexType name="T"><xs:sequence><xs:element name="A" type="xs:string"/></xs:sequence></xs:complexType>');
+  const redefined = (type) => xsd(`<xs:redefine schemaLocation="base.xsd"><xs:complexType name="T"><xs:complexContent><xs:extension base="T"><xs:sequence><xs:element name="B" type="${type}"/></xs:sequence></xs:extension></xs:complexContent></xs:complexType></xs:redefine>`);
+  const set = (type) => new Map([['base.xsd', base], ['root.xsd', redefined(type)]]);
+  const text = formatDiffText(diffSchemaSets(set('xs:string'), set('xs:int')));
+  assert.match(text, /T \(redefined\)/);
+});

@@ -83,6 +83,7 @@ export function renderForm(schemaElement, formEngine, depth = 0, undoService = n
       return buildRadioGroup(schemaElement, formEngine, depth, undoService);
     default:
       if (schemaElement.isRepeating) return buildRepeatingSection(schemaElement, formEngine, depth, undoService);
+      if (schemaElement.children.length > 0) return buildFieldWithAttributes(schemaElement, formEngine, depth, undoService);
       return buildLeafControl(schemaElement, formEngine, depth, undoService);
   }
 }
@@ -162,7 +163,7 @@ function buildRepeatingSection(element, formEngine, depth, undoService) {
     if (undoService?.isReplaying) return; // §22 invariant 13 — defensive; Add is only ever user-clicked
     const { instanceDiv, removeBtn } = appendRepeatingInstance(element, formEngine, instancesContainer, depth, undoService);
     registerControlsUnder(instanceDiv, formEngine);
-    instanceDiv.querySelector('input, select')?.focus(); // §26: keyboard users land in the row they added
+    instanceDiv.querySelector('input, select, textarea')?.focus(); // §26: keyboard users land in the row they added
     wireRemoveButton(removeBtn, element, formEngine, instancesContainer, instanceDiv, undoService);
     const addedIndex = instancesContainer.children.length - 1;
     formEngine.setRepeatingInstanceCount(wrapper.dataset.path, instancesContainer.children.length);
@@ -343,6 +344,10 @@ function buildRadioGroup(element, formEngine, depth, undoService) {
   appendChangeBadge(header, element);
   wrapper.appendChild(header);
 
+  // Shared name → mutually exclusive. Not the schema path: every row of a
+  // repeating section has that one, and picking in one row would clear the others.
+  const groupName = newId();
+
   const branches = element.children.map((option) => {
     const soleChild = option.children.length === 1 ? option.children[0] : null;
     // The X/blank-enum checkbox idiom (parser.js's isXEnumCheckboxType) has
@@ -361,7 +366,7 @@ function buildRadioGroup(element, formEngine, depth, undoService) {
 
     const radioInput = document.createElement('input');
     radioInput.type = 'radio';
-    radioInput.name = element.elementPath; // shared name → mutually exclusive; arbitrary strings are valid here
+    radioInput.name = groupName;
     radioInput.dataset.optionPath = option.elementPath;
 
     labelEl.append(radioInput, document.createTextNode(` ${optionLabel(option)}`));
@@ -371,10 +376,8 @@ function buildRadioGroup(element, formEngine, depth, undoService) {
     contentDiv.classList.add('branch-content');
     contentDiv.style.display = 'none';
     contentDiv.dataset.path = option.elementPath;
-    if (!isXEnumCheckboxOption) {
-      for (const child of option.children) {
-        contentDiv.appendChild(renderForm(child, formEngine, depth + 1, undoService));
-      }
+    for (const child of isXEnumCheckboxOption ? soleChild.children : option.children) {
+      contentDiv.appendChild(renderForm(child, formEngine, depth + 1, undoService));
     }
     wrapper.appendChild(contentDiv);
 
@@ -502,9 +505,34 @@ function selectRadioGroupBranchesPass(rootEl, formState) {
 // Leaf Control Rendering (§7 "Leaf Control Rendering")
 // ---------------------------------------------------------------------------
 
+/** A field that has XML attributes of its own (§7): the field, and under it
+ *  its attributes, folded away until one is required or filled in. */
+function buildFieldWithAttributes(element, formEngine, depth, undoService) {
+  const group = document.createElement('div');
+  group.classList.add('field-with-attributes');
+  group.append(buildLeafControl(element, formEngine, depth, undoService));
+
+  const render = (attr) => renderForm(attr, formEngine, depth + 1, undoService);
+  const nil = element.children.find((a) => a.isNil);
+  if (nil) group.append(render(nil));
+
+  const attributes = element.children.filter((a) => a !== nil);
+  if (attributes.length > 0) {
+    const details = document.createElement('details');
+    details.classList.add('field-attributes');
+    details.open = attributes.some((a) => a.isRequired && a.fixedValue == null);
+    const summary = document.createElement('summary');
+    summary.textContent = `Attributes of ${element.resolvedLabel} (${attributes.length})`;
+    details.append(summary, ...attributes.map(render));
+    group.append(details);
+  }
+  return group;
+}
+
 function buildLeafControl(element, formEngine, depth, undoService) {
   const wrapper = document.createElement('div');
   wrapper.classList.add('field-wrapper');
+  if (element.isNil) wrapper.classList.add('nil-field');
   wrapper.dataset.path = element.elementPath;
   wrapper.dataset.size = fieldSizeCategory(element, fieldSizeOverrides); // §7 "Field Sizing"
   wrapper._schemaElement = element;
@@ -632,7 +660,11 @@ function buildLeafControl(element, formEngine, depth, undoService) {
   // not done here, so it always happens after any repeating-instance path rewriting.
   wrapper._controlRef = {
     getValue: () => controlFactory.getControlValue(input, element),
-    setValue: (v) => controlFactory.setControlValue(input, element, v),
+    setValue: (v) => {
+      controlFactory.setControlValue(input, element, v);
+      const folded = element.isAttribute && wrapper.closest('details.field-attributes');
+      if (folded && v) folded.open = true; // never hide something that is filled in
+    },
     validate: runFieldValidation,
   };
 

@@ -18,12 +18,14 @@ css/
   main.css
 js/
   core/
-    flattener.js        — XSD include/import resolution → flat DOM
+    flattener.js        — XSD include/import/redefine and namespace resolution → flat DOM
     parser.js           — Flat XSD DOM → SchemaElement tree
     formEngine.js       — Central state manager
     coloringService.js  — R/G/Y completeness coloring + completeness errors (one walk)
     xmlWriter.js        — Form state → XML string
     xmlReader.js        — XML string → form state
+    rawXml.js           — Fields that hold a piece of XML as text (§4)
+    identityConstraints.js — xs:key / xs:unique / xs:keyref checks (§16)
     searchService.js    — Cross-form field text search
     testDataFiller.js   — Auto-fill with valid sample values
     undoService.js      — Command stack (undo/redo)
@@ -59,7 +61,11 @@ All models are plain JavaScript objects. Use JSDoc comments for type documentati
 ```js
 /**
  * @typedef {Object} SchemaElement
- * @property {string}   elementName
+ * @property {string}   elementName         — the path segment (§4 "Names and paths")
+ * @property {string}   xmlName             — the tag or attribute name in XML; usually the same
+ * @property {string|null} namespace        — that name's namespace; '' = none, null = the packet's
+ * @property {boolean}  strictNamespace     — the schema uses xmlName in several namespaces, so
+ *                                             reading must compare the namespace too (§11)
  * @property {string}   resolvedLabel       — human-readable label
  * @property {string}   documentation       — tooltip/help text
  * @property {string}   lineNumber          — display-only, never emitted to XML
@@ -77,12 +83,16 @@ All models are plain JavaScript objects. Use JSDoc comments for type documentati
  * @property {boolean}  isInstanceIdSource  — true for the one attribute (§4
  *                                             "Instance-id source") that supplies
  *                                             FormInstanceKey.instanceId for a repeatable form
+ * @property {boolean}  isNil               — the synthetic xsi:nil box of a nillable element (§4)
+ * @property {{allowed: string[], targetNamespace: string}|null} wildcard
+ *                                           — set on an xs:any / xs:anyAttribute field (§4)
+ * @property {Object[]} constraints         — the element's xs:key / xs:unique / xs:keyref (§16)
  * @property {string|null} fixedValue       — the XSD `fixed` value, or null. Never stored in
  *                                             FormState: the writer and coloring read it
  *                                             from here (§22 invariant 31)
  * @property {EnumerationOption[]} enumerationValues
  * @property {ValidationRule[]}   validationRules
- * @property {SchemaElement[]}    children
+ * @property {SchemaElement[]}    children   — a field's children are its XML attributes, nothing else
  * @property {string}   elementPath         — dot-notation, e.g. "Form.Section.Field"
  * @property {string}   instanceLabel       — display label for repeating instances
  */
@@ -92,7 +102,7 @@ All models are plain JavaScript objects. Use JSDoc comments for type documentati
 
 ```
 'TextInput' | 'NumericInput' | 'DecimalInput' | 'DatePicker' |
-'Checkbox' | 'Dropdown' | 'GroupContainer' | 'SequenceContainer' | 'RadioGroup'
+'Checkbox' | 'Dropdown' | 'RawXml' | 'GroupContainer' | 'SequenceContainer' | 'RadioGroup'
 ```
 
 ### FormState
@@ -104,7 +114,7 @@ All models are plain JavaScript objects. Use JSDoc comments for type documentati
  * @property {Object.<string, number>} repeatingInstanceCounts — repeating node's runtime path (outer `[i]` included) → count
  * @property {Object.<string, string|null>} radioSelections   — choicePath → selectedBranchPath
  * @property {boolean} isDirty
- * @property {UnmatchedXmlField[]} unmatchedFields   — XML elements found on read with no schema match
+ * @property {UnmatchedXmlField[]} unmatchedFields   — what was found on read with no schema match (§11)
  */
 ```
 
@@ -114,8 +124,9 @@ All models are plain JavaScript objects. Use JSDoc comments for type documentati
 /**
  * @typedef {Object} UnmatchedXmlField
  * @property {string} formName
- * @property {string} xmlPath    — dot-path of the unrecognized element, e.g. "SampleHeader.UnknownLegacyField"
- * @property {string} value      — the element's text content
+ * @property {string} xmlPath    — dot-path of the unrecognized element or attribute, e.g.
+ *                                  "SampleHeader.UnknownLegacyField", or of the element holding stray text
+ * @property {string} value      — its text
  */
 ```
 
@@ -139,10 +150,11 @@ All models are plain JavaScript objects. Use JSDoc comments for type documentati
 /**
  * @typedef {Object} PacketManifest
  * @property {string} packetName
+ * @property {string} xmlName, namespace, strictNamespace, constraints — as on SchemaElement
  * @property {string} schemaVersion           — '' when the schema declares none (§5)
  * @property {string|null} schemaVersionAttribute — the root attribute it came from, or null
  *                                               when it came from xs:schema/@version
- * @property {{name: string, value: string}[]} fixedAttributes — the packet root's `fixed`
+ * @property {{name: string, value: string, namespace: string|null}[]} fixedAttributes — the packet root's `fixed`
  *                                               attributes; written on the root (§10)
  * @property {PacketSection[]} sections
  * @property {string[]} allForms   — flat list of all form element names
@@ -151,6 +163,7 @@ All models are plain JavaScript objects. Use JSDoc comments for type documentati
 /**
  * @typedef {Object} PacketSection
  * @property {string}  elementName
+ * @property {string}  xmlName, namespace, strictNamespace, constraints — as on SchemaElement
  * @property {string}  description
  * @property {boolean} isRequired
  * @property {boolean} isRepeatable
@@ -220,9 +233,13 @@ The browser cannot read the filesystem directly. The user selects a folder via `
 flattenFromRoot(files, rootFileName):
   1. Build a map: filename → file text content (read all files upfront with FileReader / file.text())
   2. Parse the root file as an XML DOM using DOMParser
-  3. Recursively resolve xs:include and xs:import:
+  3. Recursively resolve xs:redefine, xs:include and xs:import, in that order:
+     0. For each xs:redefine[@schemaLocation]: inline the file, after giving each component the
+        redefine overrides another name ("T" → "T.redefined"). The override takes the name T, and
+        its reference to itself is pointed at the original. Missing file: fatal.
      a. For each xs:include[@schemaLocation]:
-        — Find the referenced file in the map (by basename)
+        — Find the referenced file in the map: the exact relative path if the folder has it
+          (two namespaces often each have a "Common.xsd"), else by basename
         — Parse it, inline all its top-level children into the root document
         — Remove the xs:include element
         — Recurse into the included document first (depth-first)
@@ -243,7 +260,24 @@ flattenFromRoot(files, rootFileName):
        Kept beside the document rather than as an attribute on it.
 ```
 
-**Real MeF schemas are namespace-qualified** (a `targetNamespace` plus, typically, `elementFormDefault="qualified"`), so `targetNamespace` is threaded through to the parser (§4, for `TypeLookupTable`/element resolution, which continues to key by local name only) and to the XML writer (§10, which needs it to produce a document real MeF ingestion will actually accept). See the MeF Compatibility Checklist near the end of this document for what's still unverified without a real sample schema — e.g. whether `attributeFormDefault` is ever `"qualified"` in practice, and whether an `xsi:schemaLocation` hint is expected on the output.
+### Namespaces
+
+After flattening, everything looks components up by bare name. Prefixes and defaults are
+per-file, so each reference is resolved before files are merged:
+
+1. **Per file:** every QName (`type`, `base`, `itemType`, `memberTypes`, `substitutionGroup`,
+   `ref`) and every prefixed name in an `xs:selector`/`xs:field` XPath becomes `{namespace}name`.
+   Each declaration records the namespace its XML name is in: the target namespace for a global
+   one, and for a local one per `form`, else the file's `elementFormDefault` /
+   `attributeFormDefault`, else none. A file without a `targetNamespace` takes the including
+   file's (a "chameleon" include), so it may be inlined once per namespace.
+2. **Once merged:** names go back to bare ones, built-ins always as `xs:…`. A global name
+   declared in several namespaces keeps the bare name for the root file's namespace (else the
+   first); the others become `Name_2`, `Name_3`, with the real name kept as `xmlName`. Elements
+   whose name exists in several namespaces are marked `strictNamespace`.
+
+`targetNamespace` is still the packet's one main namespace: the fallback where a declaration has
+none recorded, and the one `xsi:schemaLocation` (§10) is about.
 
 ### BOM Detection
 
@@ -280,6 +314,7 @@ Build before parsing. Walk the flat document and index:
 - Named `xs:complexType` elements by `name` attribute
 - Named `xs:simpleType` elements by `name` attribute
 - Named `xs:group` elements by `name` attribute
+- Named `xs:attributeGroup` and global `xs:attribute` elements by `name` attribute
 
 ```js
 class TypeLookupTable {
@@ -306,7 +341,8 @@ Given a `SchemaElement` with its parsed data type and structural context, assign
 
 ```
 if (context is xs:choice)         → 'RadioGroup'
-if (context is anon xs:sequence with maxOccurs > 1) → 'SequenceContainer' (isRepeating=true)
+if (it repeats without a tag of its own to count) → 'SequenceContainer' (isRepeating=true), see Synthetic Nodes
+if (it can only be edited as XML) → 'RawXml', see "Fields that hold XML"
 if (context is xs:all)            → treat as non-repeating sequence (transparent)
 if (context is xs:group ref)      → expand inline (transparent)
 if (has named complexType)        → 'GroupContainer'
@@ -324,7 +360,18 @@ default                           → 'TextInput'
 ### Synthetic Nodes
 
 - `RadioGroup`: creates a wrapper element named `{ParentName}Choice`. Each `xs:choice` branch becomes `{ChoiceName}Option1`, `{ChoiceName}Option2`, etc. All option elements have `isGeneratedWrapper = true`.
-- `SequenceContainer` (repeating): creates a wrapper element named `{ParentName}Entry` with `isGeneratedWrapper = true`.
+- **Entry** (`SequenceContainer`, repeating, `isGeneratedWrapper = true`): gives the `[i]` index a path segment wherever something repeats that has no section of its own. It carries the particle's `minOccurs`/`maxOccurs`; what is inside occurs once per entry.
+
+| What repeats | Entry is named | Contains |
+|---|---|---|
+| an anonymous `xs:sequence` | `{Parent}Entry` | its particles |
+| an `xs:choice` | `{Parent}ChoiceEntry` | one RadioGroup, a pick per entry |
+| an `xs:group ref` | `{group}Entry` | the group's particles |
+| a plain field, `<Phone maxOccurs="5">` | `{field}Entry` | the one field |
+| a reference to a substitution group's head | `{head}Entry` | one RadioGroup |
+
+  A repeating element with a *complex* type needs none: it is its own repeating node (`isRepeating` on a `GroupContainer`).
+- **Substitution groups:** where `ref` names the head of a substitution group, any member may stand. That is a RadioGroup `{head}Choice` with one option per member, transitively, abstract ones left out. With only one concrete member it is just that element. A member that states no type has its head's.
 
 ### Transparency
 
@@ -332,11 +379,49 @@ A node is transparent if `isGeneratedWrapper === true || kind === 'RadioGroup' |
 
 ### xs:attribute Support
 
-After resolving a `complexType`'s children, also collect `xs:attribute` elements (including those inherited from base types via `xs:extension`). Each attribute becomes a `SchemaElement` using the same kind-assignment rules, with `isAttribute = true` set on it. Attributes are prepended to the parent's `children` array. Skip duplicates by name.
+After resolving a `complexType`'s children, also collect `xs:attribute` elements (including those inherited from base types via `xs:extension`). Each attribute becomes a `SchemaElement` using the same kind-assignment rules, with `isAttribute = true` set on it. Attributes are prepended to the parent's `children` array.
+
+- `xs:attributeGroup` and `xs:attribute ref` are followed. A ref that resolves to nothing (`xml:lang` without its schema) is a text field in that namespace.
+- A derived type inherits its base's attributes, by extension **and** by restriction; one it restates replaces the inherited one, and `use="prohibited"` removes it. A restriction inherits no `xs:anyAttribute`.
+- **A value with attributes** (`simpleContent`, e.g. `<Amount referenceId="…">100</Amount>`) is one field of the value's type, with its attributes as the field's `children`. `isLeaf` is therefore about the kind, not about having no children.
 
 `isAttribute` nodes are never visited as ordinary element children by the XML writer/reader (§10, §11) — they are read via `element.getAttribute(name)` and written via `element.setAttribute(name, value)` on the attribute's *parent's* element, keyed in `FormState.fieldValues` the same way as any other child path (`parentPath.attributeName`).
 
 **Instance-id source:** at most one of a form's own attributes is marked `isInstanceIdSource = true`, chosen by a per-schema setting (a named attribute, or none) and otherwise by heuristic: an attribute of type `xs:ID`, else the first required attribute named like an id, else the first optional one. References to other elements (`ref…`, `xs:IDREF`) are never candidates. It serves two roles: it is a normal editable field, and the XML reader uses its value to populate `FormInstanceKey.instanceId` (§11). Generated ids must be legal values of that attribute; a form with no such attribute gets generated ids that never reach the XML and are remembered per saved document instead.
+
+### Fields that hold XML
+
+Some content has no fields of its own to fill in. It is one multi-line field of kind `RawXml`
+holding the XML verbatim (`js/core/rawXml.js`):
+
+| Construct | Field | Holds |
+|---|---|---|
+| `xs:any` | `@any` (then `@any2`, …), `wildcard` set | all the elements it allows, however many |
+| `xs:anyAttribute` | `@anyAttribute`, an attribute, `wildcard` set | `name="value"` pairs |
+| mixed content: prose with inline tags | the element itself | text and tags |
+| a type nested inside itself | the element itself, one level down | its whole content |
+
+Mixed content stays a normal form in two cases: the element is a form root, or its type nests
+whole sections — then it is data, however it is marked, and the reader reports stray text. Mixed
+content that declares no child elements is a plain `TextInput`.
+
+The text must be well-formed, and a wildcard's nodes must come from a namespace it allows
+(`rawXmlProblem`; a `format` error otherwise). Whether a wildcard's content is itself valid
+(`processContents`) is not checked. A group that contains itself is left out with a console
+warning.
+
+### Nillable elements
+
+A `nillable="true"` element gets an attribute child `@nil` (`isNil`, a checkbox "No value
+(nil)") that reads and writes `xsi:nil="true"`. §9 says what it means for completeness; §10 for
+writing.
+
+### Names and paths
+
+`elementName` is a path segment and must be unique among its siblings; `xmlName` is what the
+document says. They differ for a name declared in several namespaces (`Name_2`, §3) and for an
+attribute that shares its name with a child element (`@id`). `@` cannot start an XML name, so a
+synthetic `@…` segment never meets a declared one. Always read and write by `xmlName`.
 
 ### xs:group Expansion
 
@@ -375,12 +460,14 @@ After flattening, find the root element and walk its content model to discover a
 ```
 analyzePacket(flatDoc, rootElementName, { sourceFiles }):
   1. Find xs:element[@name=rootElementName]
-  2. Recursively walk its complexType children
+  2. Recursively walk its complexType's children (the type may be inline or named by type=)
   3. For each xs:element ref or name declaration:
      — Read ref first, then name (supports both reference-style and inline-declaration-style schemas)
      — Create PacketSection with isRequired (minOccurs >= 1), isRepeatable (maxOccurs > 1 or unbounded)
      — sourceSchemaFile: for a ref, sourceFiles.get("element:" + name); for an inline
        declaration, the file of the element whose content model holds it
+     — A ref to a substitution group's head gives one section per concrete member, each optional
+     — Inside a repeating xs:choice every form is optional and repeatable
      — Recurse into child sections
   4. fixedAttributes = every xs:attribute[@name][@fixed] on the root's complexType (or its
      complexContent/simpleContent derivation)
@@ -419,6 +506,8 @@ findRootElementCandidates(flatDoc):
   candidates = globalNames - referenced
   return candidates
 ```
+
+Abstract elements and substitution-group members are also left out, unless that leaves nothing.
 
 If `candidates` has exactly one member, that is the packet root. If it has more than one, present a "Choose Root" modal listing them (same modal referenced in §20 step 6). This mirrors the file-level root detection in §20 — one operates over `xs:include`/`xs:import` references between files, the other over `xs:element ref=` references between global elements within the merged document.
 
@@ -531,6 +620,12 @@ On remove: `purgeValuesUnderPathPrefix(instancePath)` BEFORE removing the DOM el
 - Values in hidden branches are preserved in FormEngine; only the selected branch is shown
 
 Optional radio groups show a "Clear selection" button that sets the radio selection to null.
+
+The radio inputs' shared `name` is unique per *rendered* group, never the schema path: every row of a repeating section has the same schema path, and picking in one row would clear the others.
+
+**Field with attributes:** the field, then its "No value (nil)" box if it has one, then its other attributes in a `<details>` titled "Attributes of {label} (n)". It starts open if one of them is required, and opens whenever one gets a value, so nothing filled in is hidden.
+
+**RawXml:** a `<textarea>` with spell checking off.
 
 ### Leaf Control Rendering
 
@@ -700,6 +795,7 @@ This is a fixed-point loop (cap 20 passes) because adding outer instances may re
 - Separator: `.` (dot)
 - Repeating index: `BaseName[0]`, `BaseName[1]`, etc.
 - Synthetic segments ARE included: `N11Choice`, `N11ChoiceOption1`, `SomeListEntry`
+- Segments starting with `@` are synthetic too: `@nil`, `@any`, `@anyAttribute`, and an attribute that shares its name with a child element (§4 "Names and paths")
 - All lookups are case-insensitive — always `.toLowerCase()` a path immediately before using it as a `fieldValues`/`radioSelections`/`repeatingInstanceCounts` map key
 - `RadioGroup` path = the generated `{Parent}Choice` element's path
 - **`radioSelections` and `fieldValues` keys are always the full, exact *runtime* path** — including any ancestor `[i]` indices already resolved for the instance being read, written, or rendered. There is no separate "bare, schema-time" form of these keys and no index-stripping step anywhere: a radio group nested inside repeating instance `SomeList[1]` stores/reads its selection under `SomeList[1].SomeChoice`, never under the unindexed `SomeList.SomeChoice`. This applies uniformly across the form renderer, `FormEngine`, `xmlWriter`, and `xmlReader`.
@@ -786,6 +882,12 @@ computeColor(element, value, parentIsActiveOrRequired):
 ```
 
 Every leaf the walk reaches has some color — there is no "no color" state. (The one unreached case is anything inside an unselected radio branch; `js/ui/coloring.js` clears the classes of an indexed element the map has no entry for.) Yellow marks "nothing is being asked of you here" as distinctly as Red marks "this is wrong"; a field only turns Red once it is genuinely wrong — required-and-empty *in an active context*, or filled with invalid data.
+
+### Attributes of a field, and nil
+
+A field and its own attributes (§4) are colored separately, each at its own path; containers see the worse of the two. Filling in either engages the field: an optional field with only an attribute filled in then owes its value, and one with only a value owes its required attributes.
+
+A nillable element marked **nil** is complete without content: Green, and nothing inside it is asked for. Its attributes still count. If it also has content, that is Red and a `choice` error, because the content will not be saved. An unticked nil box and an empty optional wildcard never hold a container back from Green.
 
 ### Container Coloring
 
@@ -913,7 +1015,8 @@ These helpers are shared by `xmlWriter.js` and `xmlReader.js` (define once, e.g.
 ```js
 function isTransparent(el)  { return el.isGeneratedWrapper || el.kind === 'RadioGroup' || el.kind === 'SequenceContainer'; }
 function isAttribute(el)    { return el.isAttribute === true; }
-function isLeaf(el)         { return el.children.length === 0; }
+// A field's children are its XML attributes (§4), so having some doesn't make it a container.
+function isLeaf(el)         { return el.children.length === 0 || !CONTAINER_KINDS.has(el.kind); }
 
 // The non-attribute children of a node — attributes don't participate in the
 // "is this container's entire structural content just one special child" checks
@@ -921,12 +1024,9 @@ function isLeaf(el)         { return el.children.length === 0; }
 // detection, even though the sample schema never exercises that combination).
 function structuralChildren(el) { return el.children.filter(c => !isAttribute(c)); }
 
-// True for the common "anonymous repeating sequence" idiom (§4 Synthetic Nodes):
-// a named, non-repeating container whose entire content model is a single
-// synthetic, transparent, repeating Entry wrapper (e.g. PriorNameList → PriorNameListEntry).
-// In this shape the OUTER container's own tag is what repeats in the XML instance
-// document — the Entry wrapper itself never emits a tag and exists only so that
-// FormEngine paths have somewhere to attach the `[i]` index.
+// A named, non-repeating container whose entire content model is a single
+// synthetic, transparent, repeating Entry wrapper (e.g. PriorNameList →
+// PriorNameListEntry). Only the reader asks, for files saved the old way (§11).
 function isRepeatingContentContainer(el) {
   const kids = structuralChildren(el);
   return kids.length === 1 && kids[0].isRepeating && kids[0].isGeneratedWrapper;
@@ -937,105 +1037,48 @@ function joinPath(prefix, name) { return prefix ? prefix + '.' + name : name; } 
 
 ### Namespace-Aware Element Creation
 
-Real MeF schemas declare a `targetNamespace` (§3) and virtually always use `elementFormDefault="qualified"`, meaning every element in a conforming instance document must belong to that namespace. Building the output with plain `document.createElement(...)` — which creates elements in the (X)HTML namespace — would produce an XML string that looks right when eyeballed but fails schema validation on ingestion. `xmlWriter.js` keeps a small piece of module state for the duration of one `buildPacketXml` call so the rest of `buildNodes` (below) doesn't need a namespace parameter threaded through every call:
+Every element is created with `createElementNS` in the namespace its declaration recorded (§3 "Namespaces"; `null` → the packet's `targetNamespace`, `''` → none), under its `xmlName`. Elements are never prefixed; the serializer declares the default namespace where it changes. An attribute in a namespace is set with `setAttributeNS` and a prefix: `xsi`, `xml`, else `q`, `q2`, ….
 
-```js
-let _doc = null, _targetNamespace = null;
-
-function createElement(tagName) {
-  return _targetNamespace ? _doc.createElementNS(_targetNamespace, tagName) : _doc.createElement(tagName);
-}
-```
-
-Attributes are created unqualified via plain `el.setAttribute(name, value)` — this matches the near-universal `attributeFormDefault="unqualified"` default. **Unverified without a real sample schema:** confirm `attributeFormDefault` against the actual target schema once available (the MeF Compatibility Checklist near the end of this document tracks this), and switch to `setAttributeNS` if it turns out to be `"qualified"`.
+**Packet root attributes.** The attributes the loaded document's root carried are written back (`rootAttributes`, kept in `appState` and in autosave snapshots), then the manifest's `fixedAttributes` over them. The per-schema setting "Schema location to write in saved XML" (Schema Settings; empty by default) adds `xsi:schemaLocation="{targetNamespace} {location}"`, or `xsi:noNamespaceSchemaLocation` for a schema without a namespace, in place of whatever the loaded document said.
 
 ### Algorithm
 
 ```js
-function buildPacketXml(manifest, allFormStates, orderedInstanceKeys, targetNamespace):
-  _targetNamespace = targetNamespace || null
-  _doc = document.implementation.createDocument(_targetNamespace, '', null)  // qualifiedName '' → no document element yet; documentElement stays null
-  const root = createElement(manifest.packetName)
-  _doc.appendChild(root)
-  for each {name, value} in manifest.fixedAttributes:   // §5 — e.g. a schema-version stamp
-    root.setAttribute(name, value)
+function buildPacketDocument(manifest, allFormStates, orderedInstanceKeys, schemaParser, targetNamespace, rootAttributes):
+  root = createElement(manifest), with rootAttributes and manifest.fixedAttributes
   // Manifest order (§5), whatever order the keys arrive in: an xs:sequence of
   // forms is only valid in declaration order. Stable, so one form's instances
   // keep the order given.
   for each instanceKey in sortInstanceKeys(manifest.sections, orderedInstanceKeys):
-    state = allFormStates.get(instanceKey.toString())
-    schemaElement = parser.parseGlobalElement(instanceKey.formName)
+    schemaElement = schemaParser.parseGlobalElement(instanceKey.formName)
     syncInstanceIdAttribute(schemaElement, state, instanceKey)
-    buildNodes(root, schemaElement, state)
-  return new XMLSerializer().serializeToString(root)
+    buildNodes(the form's wrapper section, created once, or root, schemaElement, state)
+  return { root, trace }      // trace: DOM element → the SchemaElement, path and instance it came from (§16)
+
+buildPacketXml = indent the document, then XMLSerializer
 
 // Ensures the written XML carries the same instance id the reader would derive
 // on reload (§11), even if the user never touched the identity attribute's field.
-// Skipped when the id is not a legal value of that attribute.
-function syncInstanceIdAttribute(schemaElement, state, instanceKey):
-  const idAttr = schemaElement.children.find(c => isAttribute(c) && c.isInstanceIdSource)
-  if (!idAttr || instanceKey.instanceId === instanceKey.formName): return  // non-repeatable form: no synthetic id
-  const key = joinPath(schemaElement.elementName, idAttr.elementName).toLowerCase()
-  if (isEmpty(state.fieldValues[key])):
-    state.fieldValues[key] = instanceKey.instanceId
-
-// `path` is always the prefix to prepend to `schemaElement`'s OWN name — i.e. the
-// full path of schemaElement's parent, never schemaElement's own path. Every
-// extension of it MUST go through joinPath (§8) to avoid a leading-dot key.
-function buildNodes(parentEl, schemaElement, state, path = ''):
-  if (schemaElement.kind === 'RadioGroup'):
-    buildChoiceNodes(parentEl, schemaElement, state, path)
-    return
-
-  if (isRepeatingContentContainer(schemaElement)):
-    const entryWrapper = schemaElement.children.find(c => !isAttribute(c))
-    const entryPath = joinPath(joinPath(path, schemaElement.elementName), entryWrapper.elementName)
-    const count = state.repeatingInstanceCounts[entryPath.toLowerCase()] ?? 0   // keyed by the repeating node's runtime path
-    for i in 0..count-1:
-      el = createElement(schemaElement.elementName)   // NOTE: outer container's name repeats, not the Entry wrapper's
-      for each grandchild in entryWrapper.children:
-        buildNodes(el, grandchild, state, entryPath + '[' + i + ']')
-      parentEl.appendChild(el)
-    return
-
-  if (isTransparent(schemaElement)):   // generated wrappers with no special handling above
-    for each child in schemaElement.children:
-      buildNodes(parentEl, child, state, path)
-    return
-
-  if (isAttribute(schemaElement)): return  // written by the parent container below, never visited directly
-
-  const currentPath = joinPath(path, schemaElement.elementName)
-
-  if (isLeaf(schemaElement)):
-    const value = writtenValue(schemaElement, state.fieldValues[currentPath.toLowerCase()])
-    if (isEmpty(value) and !schemaElement.isRequired): return  // omit optional empty
-    el = createElement(schemaElement.elementName)
-    if (!isEmpty(value)): el.textContent = formatValue(value, schemaElement)
-    parentEl.appendChild(el)
-    return
-
-  // Container. An OPTIONAL one nobody engaged with (coloring's activation test:
-  // an entered value, a picked branch with content, a repeat row — `isEngaged`)
-  // is not written at all: its required fields would go out empty and make the
-  // document invalid, while Validate, activation-gated, says nothing about them
-  // (§22 invariant 32). The form root and a picked choice option are exempt.
-  if (!schemaElement.isRequired && !isEngaged(schemaElement, currentPath, state)): return
-  el = createElement(schemaElement.elementName)
-  for each attr of schemaElement.children.filter(isAttribute):
-    const attrValue = writtenValue(attr, state.fieldValues[joinPath(currentPath, attr.elementName).toLowerCase()])
-    if (!isEmpty(attrValue)): el.setAttribute(attr.elementName, formatValue(attrValue, attr))
-  for each child of schemaElement.children.filter(c => !isAttribute(c)):
-    buildNodes(el, child, state, currentPath)
-  if (el.children.length > 0 || el.attributes.length > 0 || schemaElement.isRequired):
-    parentEl.appendChild(el)
-
-// A `fixed` field always carries its fixed value; a required one is written even
-// with nothing stored (§22 invariant 31).
-function writtenValue(element, stored):
-  if (element.fixedValue == null): return stored
-  return (element.isRequired || !isEmpty(stored)) ? element.fixedValue : stored
+// Skipped when the id is not a legal value of that attribute, and for a
+// non-repeatable form, which has no id.
+function syncInstanceIdAttribute(schemaElement, state, instanceKey)
 ```
+
+`buildNodes` is a `walkSchema` visitor. What each shape writes into its parent's element:
+
+| Shape | Written |
+|---|---|
+| RadioGroup | the selected option's children (below) |
+| repeating Entry | no tag: each entry's content, one after another, **inside the parent's one tag**: `<List><A/><B/><A/><B/></List>` |
+| repeating real element | one tag per instance |
+| attribute | nothing here: the parent element writes it |
+| field | its tag, its own attributes, its value. An optional field with neither a value nor a filled-in attribute is omitted; a required empty one goes out empty |
+| container | its tag, attributes, children. Tagless if transparent. An **optional one nobody engaged with** (`isEngaged`, coloring's activation test) is not written at all: its required fields would go out empty and make the document invalid, while Validate, activation-gated, says nothing about them (§22 invariant 32). The form root and a picked choice option are exempt |
+
+- **Marked nil:** the tag and its attributes, `xsi:nil="true"` included, and no content.
+- **`RawXml`:** the text parsed into nodes; for a wildcard those nodes (or attributes) go straight into the parent. Text that isn't well-formed is written as text: Validate reports it, and nothing the user typed is dropped.
+- **`fixed`:** always written with its fixed value, and a required one even with nothing stored (§22 invariant 31).
+- **Indentation** is done on the tree, one element per line, and leaves alone any element that holds text: inside a value or prose, whitespace is content.
 
 ### Choice (Radio) Branch Writing
 
@@ -1081,134 +1124,35 @@ function buildChoiceNodes(parentEl, choiceElement, state, path):
 
 Parses an XML file back into FormState for all forms.
 
+### Matching names
+
+An element or attribute matches a declaration by **local name**, case-sensitively, whatever its prefix or namespace — so a document written without the namespace, or with another prefix, still loads. The namespace counts only where the schema uses the same name in several (`strictNamespace`, §3). For an attribute, the exact namespace is preferred if both spellings are present.
+
 ### Algorithm
 
-Uses the same `isTransparent` / `isAttribute` / `isLeaf` / `isRepeatingContentContainer` / `joinPath` helpers defined in §10.
+`readPacket` descends the manifest and the document together: each section takes the matching elements under its parent, and each element of a leaf form becomes one `FormState`. Instance ids come from the identity attribute (§4), else from what was remembered for this document, else are generated; they are kept distinct per form. A second copy of a non-repeatable form has nowhere to go and is reported. The caller also gets an *envelope*: the root's attributes (§10) and what was unmatched outside every form.
 
-**Tag names are compared by `localName`, never `tagName`.** Every `:scope > Name` lookup matches an element's local name, so a document that writes its elements with a namespace prefix (`<p:FormName>`) is found by those lookups. `tagName` would be `p:FormName`, so any check built on it — the unmatched-field scan below, the occurrence grouping of a repeating Entry wrapper's sibling fields — would disagree with the lookups: every field reported as unmatched, every such repeating group read as zero rows.
+Reading one element as a SchemaElement (`readElement`):
 
-**Namespace note:** a real MeF submission read back in will be namespace-qualified (§3, §10). No changes are needed to the `:scope > Name` queries below for that — CSS type selectors without a namespace prefix match an element by local name regardless of namespace per the Selectors spec, so `querySelector`/`querySelectorAll` on a namespaced `DOMParser` document continue to work unchanged. `getAttribute('documentId')` similarly matches an unqualified attribute regardless of the element's own namespace. **Unverified without a real sample schema:** re-confirm both assumptions once one is available (see the MeF Compatibility Checklist near the end of this document).
+1. Its declared attributes; then an `xs:anyAttribute` field takes what is left and allowed.
+2. Its child elements are a **scope**: each schema child *claims* what it matches, so nothing is read twice. A transparent node has no tag, so its children look in the same scope. Content of an element marked nil is not read.
+3. Whatever nobody claimed — elements, attributes, stray text — is unmatched (below).
 
-```js
-function readPacket(xmlString, manifest, schemaParser):
-  doc = new DOMParser().parseFromString(xmlString, 'application/xml')
-  result = new Map()  // instanceKey.toString() → FormState
+What each shape claims:
 
-  for each section in manifest.sections:
-    elements = doc.querySelectorAll(':scope > ' + section.elementName)  // direct children of the packet root only
-    for (i, el) of elements.entries():
-      const instanceId = section.isRepeatable
-        ? (el.getAttribute(idSourceAttributeName) || generatedId)  // §4; ids are kept distinct per form
-        : section.elementName
-      const key = new FormInstanceKey(section.elementName, instanceId)
-      const schemaElement = schemaParser.parseGlobalElement(section.elementName)
-      const state = extractFormState(el, schemaElement)
-      result.set(key.toString(), state)
+- **RadioGroup:** picks the option that accounts for the most elements present (the first, on a tie), never just the one whose first field is there: that field may be optional.
+- **Repeating Entry:** has no tag to count, so its content is split the way the schema reads it: each entry takes, particle by particle, as much as it can. `A B? A B?` splits correctly with a B, or an optional first field, missing.
+- **Repeating real element:** every matching tag is one instance.
+- **Wildcard:** every element it allows that no other name in the same content model wants.
+- **Field / container:** the first matching tag; more than one is unmatched.
 
-  return result
+**Files saved before Phase 14** repeat the container's own tag, one per entry (`<PriorNameList>` twice), where the schema means one tag holding all entries. A container that is nothing but an Entry (`isRepeatingContentContainer`) therefore reads all its tags and adds the entries up. Saving writes the valid form.
 
-// `xmlEl` is already the element that corresponds to `schemaElement` itself
-// (e.g. the matched <SampleEventLog documentId="EVT-001"> node) — there is no
-// extra querySelector step to "find" it, unlike every recursive call below.
-function extractFormState(xmlEl, schemaElement):
-  const state = { fieldValues: {}, repeatingInstanceCounts: {}, radioSelections: {}, unmatchedFields: [], isDirty: false }
-  walkContainerBody(xmlEl, schemaElement, schemaElement.elementName, state)
-  return state
-
-// Reads schemaElement's own attributes off xmlEl, then walks its non-attribute
-// children. `currentPath` is schemaElement's OWN full path (not its parent's).
-function walkContainerBody(xmlEl, schemaElement, currentPath, state):
-  for each attr of schemaElement.children.filter(isAttribute):
-    const raw = xmlEl.getAttribute(attr.elementName)
-    if (raw !== null):
-      state.fieldValues[joinPath(currentPath, attr.elementName).toLowerCase()] = parseValue(raw, attr)
-
-  const knownChildNames = possibleDirectChildTagNames(schemaElement.children)
-  for each domChild of xmlEl.children:      // direct element children only
-    if (!knownChildNames.has(domChild.localName.toLowerCase())):  // localName — see below
-      state.unmatchedFields.push({
-        formName: schemaElement.elementName,
-        xmlPath: joinPath(currentPath, domChild.localName),
-        value: domChild.textContent
-      })
-
-  for each child of schemaElement.children.filter(c => !isAttribute(c)):
-    walkElement(xmlEl, child, currentPath, state)
-
-// The set of XML tag names that could legitimately appear as a DIRECT child for
-// a list of schema children. NOT simply each child's own elementName: a bare
-// RadioGroup (e.g. EntityTypeChoiceChoice) never appears as a tag itself —
-// every one of ITS options' descendant names is a possible direct child
-// instead, recursively. The real element hosting the choice (EntityTypeChoice)
-// is an ordinary tag (§22 invariant 28).
-function possibleDirectChildTagNames(children):
-  const names = new Set()
-  for each child of children:
-    if (isAttribute(child)): continue
-    const radioGroup = child.kind === 'RadioGroup' ? child : null
-    if (radioGroup):
-      for each option of radioGroup.children:
-        for each name of possibleDirectChildTagNames(option.children):
-          names.add(name)
-    else:
-      names.add(child.elementName.toLowerCase())
-  return names
-
-// `xmlEl` is the PARENT DOM element (schemaElement's tag, if any, is a *child*
-// of xmlEl). `path` is that parent's own full path — the prefix schemaElement's
-// name gets joined onto. This mirrors buildNodes' path contract exactly (§10).
-function walkElement(xmlEl, schemaElement, path, state):
-  if (schemaElement.kind === 'RadioGroup'):
-    const choicePath = joinPath(path, schemaElement.elementName)
-    for each option of schemaElement.children:
-      const firstRealChild = option.children.find(c => !isAttribute(c))
-      if (firstRealChild && xmlEl.querySelector(':scope > ' + firstRealChild.elementName)):
-        const optionPath = joinPath(choicePath, option.elementName)
-        state.radioSelections[choicePath.toLowerCase()] = optionPath
-        // Option wrapper emits no XML tag (still transparent), but its name
-        // still contributes a path segment for field keys — see the matching
-        // note in xmlWriter.js's buildChoiceNodes; must mirror it exactly so
-        // reads and writes (and rendered controls, keyed by elementPath) agree.
-        for each grandchild of option.children:
-          walkElement(xmlEl, grandchild, optionPath, state)
-        break
-    return
-
-  if (isRepeatingContentContainer(schemaElement)):
-    const entryWrapper = schemaElement.children.find(c => !isAttribute(c))
-    const instances = xmlEl.querySelectorAll(':scope > ' + schemaElement.elementName)
-    const entryPath = joinPath(joinPath(path, schemaElement.elementName), entryWrapper.elementName)
-    state.repeatingInstanceCounts[entryPath.toLowerCase()] = instances.length   // keyed by the repeating node's runtime path
-    for (i, inst) of instances.entries():
-      for each grandchild of entryWrapper.children:
-        walkElement(inst, grandchild, entryPath + '[' + i + ']', state)
-    return
-
-  if (isTransparent(schemaElement)):   // defensive fallback; no current construct reaches this
-    for each child of schemaElement.children:
-      walkElement(xmlEl, child, path, state)
-    return
-
-  if (isAttribute(schemaElement)): return  // read by the parent's walkContainerBody, never visited directly
-
-  const currentPath = joinPath(path, schemaElement.elementName)
-
-  if (isLeaf(schemaElement)):
-    const childEl = xmlEl.querySelector(':scope > ' + schemaElement.elementName)
-    if (childEl):
-      state.fieldValues[currentPath.toLowerCase()] = parseValue(childEl.textContent, schemaElement)
-    // else: absent from XML — leave unset; completeness/coloring will flag it if required
-    return
-
-  // Container
-  const childEl = xmlEl.querySelector(':scope > ' + schemaElement.elementName)
-  if (childEl):
-    walkContainerBody(childEl, schemaElement, currentPath, state)
-```
+**Values:** text is trimmed; an `xs:boolean` is true for `true` or `1`.
 
 ### Unmatched Fields
 
-`walkContainerBody` compares each XML element's actual DOM children against `possibleDirectChildTagNames` (not a flat name list — see above, needed because a RadioGroup contributes its branches' names instead of its own) and pushes anything it can't match onto `state.unmatchedFields` (see the `UnmatchedXmlField` typedef in §2) — for example `<UnknownLegacyField>` inside `<SampleHeader>` with no corresponding schema child. Loading continues; nothing aborts on an unmatched element. After load completes, collect `unmatchedFields` across all loaded forms and report them to the user in a modal, shown once the loading overlay is down: a table of form (with instance id for a repeatable form), dot-path and value, in document order and sortable by any column, with a copy-as-TSV button. It says the elements were skipped and will not be in a saved file. They also appear in the validation panel as `kind: 'unmatched'` (§16).
+Anything in the document that no declaration takes is pushed onto `state.unmatchedFields` (§2), since saving would drop it: an element, an attribute, text between elements, a repeated non-repeating field — for example `<UnknownLegacyField>` inside `<SampleHeader>`. Namespace declarations and `xsi:schemaLocation` are not reported. An element outside every form is reported under the packet's name. Loading continues; nothing aborts on an unmatched element. After load completes, collect `unmatchedFields` across all loaded forms and report them to the user in a modal, shown once the loading overlay is down: a table of form (with instance id for a repeatable form), dot-path and value, in document order and sortable by any column, with a copy-as-TSV button. It says the elements were skipped and will not be in a saved file. They also appear in the validation panel as `kind: 'unmatched'` (§16).
 
 ---
 
@@ -1816,7 +1760,7 @@ describe both patterns generically, so it has no equivalent here.
 
 ### Full Structural Schema Validation
 
-Field-level facet checks alone don't catch a wrong element count, an `xs:choice` with zero or multiple branches populated, or content that doesn't belong under the schema at all. A generic, arbitrary XSD 1.0/1.1 validator (identity constraints, substitution groups, wildcards, `xs:union`/`xs:list`, mixed content — see the MeF Compatibility Checklist near the end of this document) is out of scope for a from-scratch vanilla-JS tool. Instead, validate everything this tool's own parser (§4) already models — since the `SchemaElement` tree *is* this tool's representation of the schema, walking it against the actual document is a complete validator for every construct the tool supports.
+Field-level facet checks alone don't catch a wrong element count, an `xs:choice` with zero or multiple branches populated, or content that doesn't belong under the schema at all. A generic, arbitrary XSD 1.0/1.1 validator is out of scope for a from-scratch vanilla-JS tool. Instead, validate everything this tool's own parser (§4) already models — since the `SchemaElement` tree *is* this tool's representation of the schema, walking it against the actual document is a complete validator for every construct the tool supports.
 
 **That walk is §9's `analyzeForm`.** The structural walk is not duplicated here: §9 traverses the tree once and returns both the color map and the error list, so a node can never be reported incomplete while being painted complete. Everything that remains in this file is the packet-level part §9 cannot know about — which instances exist, in what order, and what identity to stamp on each error:
 
@@ -1854,17 +1798,30 @@ The error kinds `analyzeForm` emits, and what gates each:
 | `format` | a *filled* value fails `validateFieldValue` | No. The user typed it, so activation isn't in question. |
 | `occurrence` | instance count is below the repeating node's `minOccurs` | **Yes** — an untouched optional section's unmet minimum is not the user's problem yet. |
 | `occurrence` | instance count is above its `maxOccurs` | No. The schema forbids it outright. |
-| `choice` | more than one branch of an `xs:choice` holds data | No. |
+| `choice` | more than one branch of an `xs:choice` holds data; an element marked nil has content | No. |
+| `identity` | an `xs:key`, `xs:unique` or `xs:keyref` is broken (below) | No. |
 | `unmatched` | added by `validateSchema` above, from the XML reader | n/a |
 
 Occurrence bounds are checked against the **repeating node itself** — for the anonymous-repeating-sequence idiom that is the synthetic `…Entry` wrapper, whose `minOccurs`/`maxOccurs` come from the `xs:sequence` particle, not from the outer named element. Those are two independent numbers (`PriorNameList` is `minOccurs="0"` while its inner sequence defaults to `minOccurs="1"`), and reconciling them is a deliberately open question — see `parser.js`'s note on `_parseSequenceGroup`.
 
-**Scope caveat:** this validates every construct the parser (§4) models — element/attribute presence, occurrence bounds, single-branch choice selection, and every extracted `ValidationRule` facet. It does **not** implement generic W3C XML Schema features the parser doesn't model: membership in a non-enumerated `xs:union` or an `xs:list`, identity constraints (`xs:key`/`xs:unique`/`xs:keyref`), substitution groups, wildcards (`xs:any`/`xs:anyAttribute`), mixed content, or `xsi:nil`. See the MeF Compatibility Checklist (near the end of this document) — if a real schema turns out to use any of these, the parser needs to be extended first, since this validator can only be as complete as the tree it walks.
+**Scope caveat:** this validates every construct the parser (§4) models. Not checked: membership in a non-enumerated `xs:union`, the items of an `xs:list`, and the content of a wildcard beyond its namespace. `xsi:type` is not supported; one in a loaded file is reported as unmatched. A non-repeating `<xs:sequence minOccurs="0">` is flattened into its parent, so its required fields are asked for even when the whole group could be left out.
+
+### Identity constraints
+
+**File:** `js/core/identityConstraints.js`
+
+`xs:key`, `xs:unique` and `xs:keyref` compare values across the document, so they are checked on the XML the packet would be saved as (`buildPacketDocument`, §10), not field by field; the writer's `trace` gives the field each error points at. The XPath subset XSD allows in `selector` and `field` is supported: child steps, `.`, `*`, a leading `.//`, a final `@attribute`, `|`.
+
+- `unique`: no two selected elements share the same values. One with a missing value is skipped.
+- `key`: the same, and every value must be present.
+- `keyref`: the values must exist in the key it refers to, on the same element or one inside it.
+
+Values are compared as text. `validatePacket(appState)` is `validateSchema` plus these, and is what Validate, Save XML, Package and F8 use. A schema with no such constraint skips the extra work.
 
 ### Validation Panel
 
 When "Validate" is clicked:
-1. Run `validateSchema` (above) across every loaded form/instance.
+1. Run `validatePacket` (above) across every loaded form/instance.
 2. Show results in `#validation-panel` (expand it), grouped by form. Each error is clickable: navigates to the form and highlights the field via its `path`.
 3. Completeness (`kind: 'completeness'`) and format (`kind: 'format'`) errors are visually distinguished (see §22 invariant 4 — these are different concerns) but both block a clean bill of health.
 
@@ -1894,7 +1851,7 @@ function generateValues(element, options = {}) {
 
 ### Per-Kind Value Generation
 
-A `fixed` field gets no value: the writer supplies it (§22 invariant 31).
+A `fixed` field gets no value: the writer supplies it (§22 invariant 31). Neither does a nil box or a wildcard, whose content only the sender knows. A field's own attributes are filled like any other field.
 
 - `TextInput`: Generate a value based on the element name (e.g., name-containing elements get "TESTNAME", address gets "123 TEST ST"). If a `pattern` ValidationRule exists, generate a matching string. Either way, clamp to the length bounds §7 derives (`length` counts as both a min and a max); when padding up to a minimum, use a character every `pattern` rule still accepts (the generator emits a quantifier's lower bound, so `[0-9]*` alone yields `''`), falling back to `X`.
 - `NumericInput`: Use the lower bound §7 derives (`minInclusive`, or `minExclusive` nudged one inward) if present, else `1`.
@@ -2061,9 +2018,9 @@ Steps 3–9 (reading files through packet analysis) run inside `withBusyOverlay(
    (asked before the overlay goes up, so in practice steps 3–4 run outside it)
 5. Detect root XSD file(s) by pure file-reference analysis — no naming convention:
      referencedFiles = set of every schemaLocation basename that appears in any
-       xs:include or xs:import across all files in the set
+       xs:include, xs:import or xs:redefine across all files in the set
      rootFileCandidates = allFileNames - referencedFiles
-   (A file that is never the target of another file's xs:include/xs:import is a root candidate.)
+   (A file that is never the target of another file's xs:include/xs:import/xs:redefine is a root candidate.)
 6. If rootFileCandidates.length !== 1, show a "Choose Root" modal listing them
 7. { doc: flatDoc, targetNamespace } = flattener.flattenFromRoot(files, rootFileName)
    appState.targetNamespace = targetNamespace
@@ -2207,7 +2164,7 @@ These rules are critical for correctness. Violating them produces incorrect XML 
 
 17. **XML writer prefers explicit radio selection.** Check `formState.radioSelections[choicePath]` first. Only fall back to "first branch with data" heuristic when no explicit selection exists (backward compat with old saved files).
 
-18. **xs:import missing files are non-fatal.** Log a warning and skip. xs:include missing files are fatal (throw).
+18. **xs:import missing files are non-fatal.** Log a warning and skip. xs:include and xs:redefine missing files are fatal (throw).
 
 19. **Coloring debounce.** On rapid typing, debounce the full coloring recompute by 50ms. Format error highlighting on the input itself is immediate (no debounce).
 
@@ -2221,7 +2178,7 @@ These rules are critical for correctness. Violating them produces incorrect XML 
 
 24. **Path extension always goes through `joinPath(prefix, name)` (§8).** Never string-concatenate `path + '.' + name` directly — at the root of a form tree `path` is `''`, and a bare concatenation produces a leading-dot key (`.SampleEventLog...`) that will never match anything in `fieldValues`.
 
-25. **A "repeating content model" container's own name is the XML tag that repeats — not its synthetic Entry wrapper's name.** For a named, non-repeating element whose sole child is a generated, transparent, repeating Entry wrapper (e.g. `PriorNameList` → `PriorNameListEntry`), the writer emits multiple `<PriorNameList>` siblings; `PriorNameListEntry` never appears as an XML tag at all. It exists purely so `FormEngine` paths have a segment to attach the `[i]` index to (`PriorNameList.PriorNameListEntry[0].FormerName`). See `isRepeatingContentContainer` in §10.
+25. **An Entry wrapper never appears as an XML tag, and its entries all go inside the container's one tag.** `PriorNameList` → `PriorNameListEntry` writes `<PriorNameList>` once, holding every entry's fields in turn; the Entry exists only so `FormEngine` paths have a segment for the `[i]` index (`PriorNameList.PriorNameListEntry[0].FormerName`). (Earlier versions repeated the container's tag per entry, which is invalid XML for that schema; such files still load, §11.)
 
 26. **`isAttribute` nodes are read/written via `getAttribute`/`setAttribute` on their parent's element, never visited as ordinary element children.** Their `fieldValues` key is still `parentPath.attributeName`, same as any other child.
 
@@ -2236,6 +2193,10 @@ These rules are critical for correctness. Violating them produces incorrect XML 
 31. **A `fixed` value is never stored in FormState.** It lives on `SchemaElement.fixedValue`: the writer always writes it in place of anything stored, and writes a required fixed field with nothing stored at all; coloring reads `fixedValue ?? stored`; the control is read-only; the filler skips it. An optional fixed field is written only if a value was stored (read from XML). Keeping it out of state is what keeps it from counting as engagement (see §9 "Radio branch coloring" for the one place it does).
 
 32. **An untouched optional container is not written** (§10). "Untouched" is coloring's own activation test (`isEngaged`), so the XML and Validate agree: what Validate stays silent about never reaches the document. Required fields inside a written container still go out empty (WALKTHROUGH item 25).
+
+33. **Read and write by `xmlName` and `namespace`; store and look up by `elementName`.** They are usually equal, which is what makes mixing them up easy to miss (§4 "Names and paths").
+
+34. **Nothing in a loaded document disappears silently.** Every element, attribute and piece of text is read into a field, kept as packet root attributes, or reported as unmatched (§11). Comments and processing instructions are the exception.
 
 ---
 
@@ -2256,6 +2217,8 @@ js/
     coloringService.js
     xmlWriter.js
     xmlReader.js
+    rawXml.js            — fields that hold XML (§4)
+    identityConstraints.js — xs:key / unique / keyref (§16)
     searchService.js
     testDataFiller.js
     undoService.js
@@ -2309,19 +2272,8 @@ All JS files use ES modules (`<script type="module">`). No transpiler or bundler
 
 This tool is intended for real IRS/state MeF submissions, but no actual state or IRS MeF schema was available while writing this spec. Everywhere above that depends on an assumption about how those schemas are shaped, the assumption is called out inline as "unverified without a real sample schema." This section collects them in one place — work through it the moment a real schema is in hand, before trusting output against it:
 
-- **Namespaces** (§3, §10, §11): confirmed to design for `targetNamespace` + `elementFormDefault="qualified"`, the common case. Verify against the real schema:
-  - Is `attributeFormDefault` ever `"qualified"`? (assumed `"unqualified"` in §10)
-  - Does the schema (or the submission channel) expect `xsi:schemaLocation` on the output root? Not currently emitted.
-  - Do federal and state schemas in the same packet ever mix multiple namespaces in one instance document? Not currently modeled — §10/§11 assume one `targetNamespace` per packet.
-- **Constructs not modeled by the parser** (§4), and therefore invisible to `validateSchema` (§16) even though they're common in large real-world government schemas:
-  - ~~`xs:union` / `xs:list` simple types~~ — **resolved** (Phase 10): a union of enumerations is one `Dropdown`; anything else is a `TextInput` with `xsdDataType` `xs:string` (§2 "Facet inheritance"). Membership in an open union and list item types are not validated.
-  - ~~`fixed` values~~ — **resolved** (Phase 10), used ~50 times in the real set (§22 invariant 31)
-  - Identity constraints: `xs:key`, `xs:unique`, `xs:keyref`
-  - Substitution groups (`substitutionGroup="..."`)
-  - Wildcards: `xs:any`, `xs:anyAttribute`
-  - Mixed content models, `xsi:nil`
-  - `xs:redefine`
-  - ~~Complex-type inheritance via `xs:extension` on `xs:complexContent`~~ — **resolved**: the real Hawaii N-11 schema set leans on this heavily (every MeF-style leaf form is `<complexContent><extension base="FormXxxType">`, with the base complexType holding every field and the extension itself adding only an `xs:attributeGroup ref`). `SchemaParser._resolveEffectiveParticles`/`_resolveEffectiveAttributeEls` (§4) now follow the base-type chain (and `xs:attributeGroup` refs) recursively when building a `GroupContainer`'s children — without this, an extension-based form rendered with zero fields. `xs:restriction` on `xs:complexContent` remains unmerged (own-particles-only) — not exercised by any schema seen so far.
+- ~~**Namespaces**~~ — **resolved** (Phase 14): qualified attributes, several namespaces in one packet, and `xsi:schemaLocation` as a per-schema setting (§3, §10, §11). Whether a given submission channel *expects* `xsi:schemaLocation` is still for its documentation to say; it is off by default.
+- ~~**Constructs not modeled by the parser**~~ — **resolved**: `xs:union`/`xs:list` and `fixed` in Phase 10; identity constraints (§16), substitution groups, wildcards, mixed content, `xsi:nil` (§4) and `xs:redefine` (§3) in Phase 14; `xs:extension` on `xs:complexContent` earlier, since the real Hawaii N-11 set leans on it for every form. What remains unchecked is listed under §16 "Scope caveat". None of the Phase 14 constructs appears in the real schema set, so they are tested only against schemas written for the purpose.
 - **Packaging** (§19): the manifest XML shape there is described as "follows the MeF StateManifest schema" without a citation — treat it as a placeholder, not a verified format. Source the actual manifest schema (federal `IRSStateManifest`/`ReturnHeaderState` conventions vary by state) before any real submission goes out through this tool.
 - **Scale**: real MeF schemas commonly run to thousands of elements across dozens of included files. Once a real schema is available, sanity-check flatten/parse/render/validate performance against it — the Web Worker follow-up noted in §13's Loading Overlay section becomes relevant here if load times are unacceptable.
 
@@ -2374,7 +2326,7 @@ declaration in that file.
 
 The desktop app flattens each folder into one document first, which is why its line numbers
 point into the merged document. Here each file is cataloged on its own — every file is already in
-memory, so `xs:include`/`xs:import` need no resolving — and file and line are the real ones. A
+memory, so `xs:include`/`xs:import` need no resolving; a component inside an `xs:redefine` is `T (redefined)` — and file and line are the real ones. A
 missing include target is therefore not an error in a comparison.
 
 **Subdirectory filter.** With a prefix, a file passes when it sits directly in the chosen folder,

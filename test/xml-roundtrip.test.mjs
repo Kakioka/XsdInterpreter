@@ -13,7 +13,7 @@ import { loadSamplePipeline, loadSampleXml, field, radio, emptyFormState } from 
 
 const { parser, manifest, targetNamespace } = await loadSamplePipeline();
 const { readPacket } = await import('../js/core/xmlReader.js');
-const { buildPacketXml, buildNodes, prettyPrintXml } = await import('../js/core/xmlWriter.js');
+const { buildPacketXml, buildNodes } = await import('../js/core/xmlWriter.js');
 const { FormInstanceKey } = await import('../js/core/formEngine.js');
 
 const xmlText = await loadSampleXml();
@@ -128,17 +128,13 @@ test('buildPacketXml output is pretty-printed without disturbing values', () => 
   const packetIdLine = lines.findIndex((l) => l.trim().startsWith('<PacketId>'));
   assert.notEqual(headerLine, -1);
   assert.notEqual(packetIdLine, -1);
-  assert.ok(indentOf(lines[packetIdLine]) > indentOf(lines[headerLine]));
+  assert.equal(indentOf(lines[packetIdLine]), indentOf(lines[headerLine]) + 2);
+  assert.ok(lines.includes('  </SampleHeader>'), 'a closing tag returns to its opening tag\'s level');
 
   // A leaf's open tag, text and close tag stay on one line — no whitespace is
   // ever introduced inside a value.
   assert.match(writtenXml, /^\s*<PacketId>[^<]*<\/PacketId>$/m);
   assert.equal(new DOMParser().parseFromString(writtenXml, 'application/xml').getElementsByTagName('parsererror').length, 0);
-});
-
-test('prettyPrintXml keeps leaf pairs intact and de-indents closing tags', () => {
-  assert.equal(prettyPrintXml('<Root><Empty></Empty></Root>'), '<Root>\n  <Empty></Empty>\n</Root>');
-  assert.equal(prettyPrintXml('<A><B>x</B></A>'), '<A>\n  <B>x</B>\n</A>');
 });
 
 test('round-trip: write the packet back out, re-read it, and diff every FormState', () => {
@@ -195,9 +191,8 @@ test('documentId is backfilled from FormInstanceKey.instanceId when never typed'
   assert.equal(doc.querySelector('SampleEventLog').getAttribute('documentId'), 'EVT-999');
 });
 
-test('a repeating section writes the OUTER tag per instance, never the synthetic Entry wrapper', () => {
-  // §22: "a repeating content container's own name is the tag that repeats; its
-  // synthetic …Entry wrapper never appears in XML at all."
+test('a repeating sequence writes its entries inside one container tag, never an Entry tag', () => {
+  // §22 invariant 2. Phase 14: XSD repeats the sequence's content, not the element around it.
   const entitySchema = parser.parseGlobalElement('SampleEntityForm');
   const state = emptyFormState(
     {
@@ -212,9 +207,15 @@ test('a repeating section writes the OUTER tag per instance, never the synthetic
 
   assert.equal(scratchDoc.documentElement.querySelectorAll('PriorNameListEntry').length, 0);
   const lists = scratchDoc.documentElement.querySelectorAll('PriorNameList');
-  assert.equal(lists.length, 2);
-  assert.equal(lists[0].querySelector('FormerName').textContent, 'First');
-  assert.equal(lists[1].querySelector('FormerName').textContent, 'Second');
+  assert.equal(lists.length, 1);
+  assert.deepEqual([...lists[0].querySelectorAll('FormerName')].map((el) => el.textContent), ['First', 'Second']);
+});
+
+test('a file from before Phase 14, with one container tag per entry, reads the same', () => {
+  const old = xmlText.replace(/(<\/NameChangeReason>\s*)(<FormerName>)/, '$1</PriorNameList><PriorNameList>$2');
+  assert.equal(old.split('<PriorNameList>').length, 3, 'the entries were split over two tags');
+  const state = readPacket(old, manifest, parser).get('SampleEntityForm');
+  assert.deepEqual(state, read1.get('SampleEntityForm'));
 });
 
 test('an element whose type is a bare xs:choice keeps its own tag; only the Choice/Option wrappers are tagless', () => {
@@ -235,22 +236,15 @@ test('an element whose type is a bare xs:choice keeps its own tag; only the Choi
   assert.equal(read1.get('SampleEntityForm').unmatchedFields.length, 0, 'the tagged fixture reads with nothing unmatched');
 });
 
-test('targetNamespace is applied to the written document when the schema declares one', () => {
-  const headerSchema = parser.parseGlobalElement('SampleHeader');
-  const key = new FormInstanceKey('SampleHeader');
-  const written = buildPacketXml(
-    manifest,
-    new Map([[key.toString(), emptyFormState({ 'sampleheader.packetid': 'AB1234' })]]),
-    [key],
-    { parseGlobalElement: () => headerSchema },
-    'urn:test:ns'
-  );
-  assert.match(written, /xmlns="urn:test:ns"/);
-  const doc = new DOMParser().parseFromString(written, 'application/xml');
-  assert.equal(doc.documentElement.namespaceURI, 'urn:test:ns');
-  // And a namespaced document still reads back — xmlReader's `:scope > Name`
-  // queries match on local name, so they are namespace-agnostic by design.
-  assert.equal(doc.querySelector('PacketId').textContent, 'AB1234');
+test('targetNamespace is applied to the written document when the schema declares one', async () => {
+  const { flattenFromRoot } = await import('../js/core/flattener.js');
+  const { analyzePacket, SchemaParser } = await import('../js/core/parser.js');
+  const xsd = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:test:ns" elementFormDefault="qualified">
+    <xs:element name="P"><xs:complexType><xs:sequence><xs:element name="F"><xs:complexType><xs:sequence><xs:element name="Id" type="xs:string"/></xs:sequence></xs:complexType></xs:element></xs:sequence></xs:complexType></xs:element></xs:schema>`;
+  const flat = flattenFromRoot(new Map([['r.xsd', xsd]]), 'r.xsd');
+  const key = new FormInstanceKey('F');
+  const written = buildPacketXml(analyzePacket(flat.doc, 'P'), new Map([['F', emptyFormState({ 'f.id': 'AB1234' })]]), [key], new SchemaParser(flat.doc, 'P'), flat.targetNamespace);
+  assert.equal(written, '<P xmlns="urn:test:ns">\n  <F>\n    <Id>AB1234</Id>\n  </F>\n</P>');
 });
 
 test('a prefixed document reads exactly like the unprefixed one', () => {

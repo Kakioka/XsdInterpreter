@@ -74,6 +74,14 @@ class XNode {
     return node;
   }
 
+  insertBefore(node, reference) {
+    if (!reference) return this.appendChild(node);
+    if (node.parentNode) node.parentNode.removeChild(node);
+    node.parentNode = this;
+    this.childNodes.splice(this.childNodes.indexOf(reference), 0, node);
+    return node;
+  }
+
   removeChild(node) {
     const i = this.childNodes.indexOf(node);
     if (i !== -1) this.childNodes.splice(i, 1);
@@ -185,6 +193,25 @@ class XElement extends XNode {
     const existing = this.attributes.find((a) => a.name === qualifiedName);
     if (existing) existing.value = String(value);
     else this.attributes.push(new XAttr(qualifiedName, String(value), null));
+  }
+
+  /** An attribute's identity is {namespace, local name}; the prefix is spelling. */
+  setAttributeNS(namespaceURI, qualifiedName, value) {
+    const ns = namespaceURI || null;
+    const { localName } = splitName(qualifiedName);
+    const existing = this.attributes.find((a) => a.namespaceURI === ns && a.localName === localName);
+    if (existing) existing.value = String(value);
+    else this.attributes.push(new XAttr(qualifiedName, String(value), ns));
+  }
+
+  /** prefix null → the default namespace. Reads the element's own namespace
+   *  first, then xmlns attributes, then the ancestors — as the DOM spec does. */
+  lookupNamespaceURI(prefix) {
+    if (prefix === 'xml') return XML_NS;
+    if (this.namespaceURI && (this.prefix ?? null) === (prefix || null)) return this.namespaceURI;
+    const declared = this.attributes.find((a) => a.name === (prefix ? `xmlns:${prefix}` : 'xmlns'));
+    if (declared) return declared.value || null;
+    return this.parentNode?.nodeType === 1 ? this.parentNode.lookupNamespaceURI(prefix) : null;
   }
 
   getAttributeNS(namespaceURI, localName) {
@@ -481,6 +508,7 @@ function parseXml(text) {
   if (i >= text.length) fail('no root element');
   doc.appendChild(parseElement());
   skipMisc();
+  if (i < text.length) fail('content after the root element');
   return doc;
 }
 
@@ -520,6 +548,7 @@ function serializeNode(node, inheritedDefaultNs, inScopePrefixes) {
   if (node.nodeType !== 1) return '';
 
   const declarations = [];
+  const ownPrefixes = new Set(node.attributes.filter((a) => a.name.startsWith('xmlns:')).map((a) => a.name.slice(6)));
   let defaultNs = inheritedDefaultNs;
   const prefixes = { ...inScopePrefixes };
 
@@ -528,13 +557,18 @@ function serializeNode(node, inheritedDefaultNs, inScopePrefixes) {
       declarations.push(` xmlns="${escapeAttr(node.namespaceURI ?? '')}"`);
       defaultNs = node.namespaceURI ?? null;
     }
-  } else if (node.namespaceURI && prefixes[node.prefix] !== node.namespaceURI) {
+  } else if (node.namespaceURI && !ownPrefixes.has(node.prefix) && prefixes[node.prefix] !== node.namespaceURI) {
     declarations.push(` xmlns:${node.prefix}="${escapeAttr(node.namespaceURI)}"`);
     prefixes[node.prefix] = node.namespaceURI;
   }
 
   let attrText = '';
   for (const attr of node.attributes) {
+    // A prefixed attribute whose prefix nothing declares gets its declaration here.
+    if (attr.prefix && attr.prefix !== 'xml' && attr.prefix !== 'xmlns' && !ownPrefixes.has(attr.prefix) && prefixes[attr.prefix] !== attr.namespaceURI) {
+      declarations.push(` xmlns:${attr.prefix}="${escapeAttr(attr.namespaceURI)}"`);
+      prefixes[attr.prefix] = attr.namespaceURI;
+    }
     if (attr.name === 'xmlns' || attr.name.startsWith('xmlns:')) {
       // An explicit declaration already present on the element wins over the
       // derived one above, so don't emit it twice.

@@ -273,9 +273,8 @@ MIT, ~860 KB of which 780 KB is the `.wasm`, runs in a Worker, no network, relat
 per call, worker start-up included. Against this app's own output it found three bugs the
 hand-rolled walk could not see, plus a fourth on empty forms — all now fixed by hand (see
 `dev/IMPLEMENTATION_ORDER.md` Phase 10). Adopting it would mean vendoring six files; the decision
-was to keep the no-dependency rule. Worth revisiting if a schema arrives that uses one of the
-nine constructs still unmodeled: the spike script pattern (fill → write → validate) is recorded
-there.
+was to keep the no-dependency rule. The nine constructs then unmodeled were added by hand in
+Phase 14; a validator would still be the more complete check.
 
 Worth a spike before committing: WASM bundle size against the offline-deployment constraint, and
 whether the error paths can be translated back to control paths the way WPF's

@@ -62,7 +62,7 @@ test('sourceSchemaFile is empty, not wrong, when analyzePacket is not given the 
 test('schemaVersion: a fixed …Version attribute on the packet root wins', () => {
   assert.equal(prod.schemaVersion, 'HIIndividual2025V1.0');
   assert.equal(prod.schemaVersionAttribute, 'stateSchemaVersion');
-  assert.deepEqual(prod.fixedAttributes, [{ name: 'stateSchemaVersion', value: 'HIIndividual2025V1.0' }]);
+  assert.deepEqual(prod.fixedAttributes, [{ name: 'stateSchemaVersion', value: 'HIIndividual2025V1.0', namespace: null }]);
 });
 
 test('schemaVersion: falls back to xs:schema/@version, and is empty when neither exists', async () => {
@@ -76,7 +76,7 @@ test('schemaVersion: falls back to xs:schema/@version, and is empty when neither
   const m = analyzePacket(flat.doc, 'Root', flat);
   assert.equal(m.schemaVersion, '3.2');
   assert.equal(m.schemaVersionAttribute, null, 'a fixed attribute without "version" in its name is not a version');
-  assert.deepEqual(m.fixedAttributes, [{ name: 'kind', value: 'always' }], 'but it is still written on the root');
+  assert.deepEqual(m.fixedAttributes, [{ name: 'kind', value: 'always', namespace: null }], 'but it is still written on the root');
 });
 
 // ---------------------------------------------------------------------------

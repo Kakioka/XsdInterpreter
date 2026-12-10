@@ -49,4 +49,5 @@ export function restoreCollapsed(formEl, instanceKey) {
 /** Expands `el` and every collapsed container around it, so a jump to it lands on something visible. */
 export function expandAncestors(el) {
   for (let c = el.closest('.collapsed'); c; c = c.parentElement?.closest('.collapsed')) setCollapsed(c, false);
+  for (let d = el.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true; // a field's attributes
 }

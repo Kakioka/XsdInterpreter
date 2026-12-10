@@ -38,7 +38,9 @@ Node treats `.js` as ESM and `npm test` has somewhere to live; `dependencies` an
 browser behaviors core code depends on. **An unsupported CSS selector throws** rather than
 returning null, so add support there rather than working around it in the module under test.
 
-What is covered: flattener, parser, xmlReader/xmlWriter (including the full fixture round-trip),
+What is covered: flattener, parser, xmlReader/xmlWriter (including the full fixture round-trip;
+`test/xsdNamesAndContent.test.mjs` for namespaces, redefine, substitution groups, wildcards, mixed
+content, nil, value attributes, identity constraints and what repeats without a tag),
 facets (pattern→maxLength derivation, the native input constraints `controlFactory` applies),
 pattern descriptions, field sizing, format guidance and labels (`test/fieldGuidance.test.mjs`),
 schema comparison and the .xlsx writer (`test/schemaDiff.test.mjs`; `test/helpers/zip.mjs` reads
@@ -75,7 +77,7 @@ Self-contained check harnesses, one per implementation phase:
 | `dev/phase3-check.html` | form rendering, repeating sections, radio groups |
 | `dev/phase4-check.html` | coloringService + undoService |
 | `dev/phase5-check.html` – `dev/phase8-check.html` | validation, search, test-data fill, theming, debug panel, packaging, Schema Settings (id source, field widths) |
-| `dev/phase9-check.html` | unmodeled-XSD-construct audit (see *Document hierarchy* below) |
+| `dev/phase9-check.html` | the Phase 14 XSD constructs in a real browser DOM: namespaces, nil, wildcards, mixed content, substitution groups, identity constraints, redefine |
 
 Each prints `PASS`/`FAIL` rows plus a summary count at the top, logs every failure to the
 devtools console, and several render into a live visible DOM stage below the results for visual

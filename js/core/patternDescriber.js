@@ -46,6 +46,7 @@ export function patternMessage(pattern) {
  */
 export function formatGuidance(element) {
   if (element.kind === 'Dropdown' || element.kind === 'Checkbox') return null;
+  if (element.kind === 'RawXml') return { text: element.isAttribute ? 'Written as name="value" name2="value"' : 'Written as XML: close every tag, and write & as &amp;' };
   for (const rule of element.validationRules || []) {
     if (rule.kind !== 'pattern') continue;
     const described = describePattern(rule.value);

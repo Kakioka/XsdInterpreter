@@ -32,7 +32,7 @@
     import { findRootFileCandidates, flattenFromRoot } from '../js/core/flattener.js';
     import { SchemaParser, findRootElementCandidates, analyzePacket } from '../js/core/parser.js';
     import { readPacket, extractFormState } from '../js/core/xmlReader.js';
-    import { buildPacketXml, buildNodes, prettyPrintXml } from '../js/core/xmlWriter.js';
+    import { buildPacketXml, buildNodes } from '../js/core/xmlWriter.js';
     import { FormInstanceKey } from '../js/core/formEngine.js';
 
     const resultsEl = document.getElementById('results');
@@ -199,8 +199,8 @@
       })());
       check('A leaf element keeps its open tag, text, and close tag on one line', /^\s*<PacketId>[^<]*<\/PacketId>$/m.test(writtenXml));
       check('Pretty-printing does not disturb round-trip reading (checked above) — this is just re-confirming the printed form itself re-parses with the same field count', new DOMParser().parseFromString(writtenXml, 'application/xml').getElementsByTagName('parsererror').length === 0);
-      check('prettyPrintXml keeps an empty (required-but-blank) leaf pair on one line, not split across two', prettyPrintXml('<Root><Empty></Empty></Root>') === '<Root>\n  <Empty></Empty>\n</Root>');
-      check('prettyPrintXml de-indents a closing tag back to its opening tag\'s level', prettyPrintXml('<A><B>x</B></A>') === '<A>\n  <B>x</B>\n</A>');
+      check('A closing tag returns to its opening tag\'s level', writtenXml.split('\n').includes('  </SampleHeader>'));
+      check('Two repeated entries share one container tag', writtenXml.split('<PriorNameList>').length === 2 && writtenXml.split('<FormerName>').length === 3);
 
       const read2 = readPacket(writtenXml, manifest, parser);
       check('Round-trip: same 6 instance keys reappear', read2.size === read1.size && [...read1.keys()].every((k) => read2.has(k)), `read2 keys=${[...read2.keys()]}`);

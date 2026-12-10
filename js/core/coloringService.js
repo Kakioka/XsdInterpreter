@@ -59,7 +59,8 @@
 //     *engagement* — see `hasEnteredValue`. WPF treats `false` as no value at
 //     all and then needs per-call-site checkbox exceptions to compensate.
 
-import { joinPath, hasPathPrefix, isAttribute, isLeafLike, walkSchema, instancePath, instanceCount, resolveOption } from './parser.js';
+import { joinPath, hasPathPrefix, isAttribute, isLeafLike, isMarkedNil, walkSchema, instancePath, instanceCount, resolveOption } from './parser.js';
+import { rawXmlProblem } from './rawXml.js';
 import { totalDigitCount, fractionDigitCount } from './facets.js';
 import { patternMessage } from './patternDescriber.js';
 
@@ -168,6 +169,8 @@ export function validateFieldValue(value, element) {
         break;
     }
   }
+  const problem = element.kind === 'RawXml' && rawXmlProblem(text, element);
+  if (problem) return { valid: false, message: problem };
   if (element.kind === 'DatePicker' && isNaN(Date.parse(value))) return { valid: false, message: 'Invalid date' };
   return { valid: true };
 }
@@ -239,15 +242,24 @@ function leafValue(ctx, element, path) {
   return element.fixedValue ?? valueAt(ctx, path);
 }
 
-function hasEnteredValueAt(ctx, path) {
-  return hasEnteredValue(valueAt(ctx, path));
+/** Has the user put something in this field, or in one of its attributes? */
+export function isFieldEngaged(element, path, state) {
+  return hasEnteredValue(state.fieldValues[path.toLowerCase()]) || element.children.some((a) => hasEnteredValue(state.fieldValues[joinPath(path, a.elementName).toLowerCase()]));
 }
 
 /** A leaf counts as complete when it holds a value that also passes its own
- *  facets — see departure (1) in the file header. */
+ *  facets — see departure (1) in the file header — or is marked nil instead,
+ *  and its attributes are in order. */
 function isLeafComplete(ctx, element, path) {
   const value = leafValue(ctx, element, path);
-  return !isEmpty(value) && isFieldValid(element, value);
+  const valueComplete = isMarkedNil(element, path, ctx.state) ? isEmpty(valueAt(ctx, path)) : !isEmpty(value) && isFieldValid(element, value);
+  return valueComplete && element.children.every((a) => isAttributeInOrder(ctx, a, joinPath(path, a.elementName)));
+}
+
+/** Not missing while required, and not wrong. */
+function isAttributeInOrder(ctx, attr, path) {
+  const value = leafValue(ctx, attr, path);
+  return isEmpty(value) ? !attr.isRequired : isFieldValid(attr, value);
 }
 
 function selectedOption(ctx, radioGroup, choicePath) {
@@ -287,11 +299,22 @@ function walkNode(element, parentPath, active, ctx) {
 
 function walkLeaf(element, path, active, ctx) {
   const value = leafValue(ctx, element, path);
+  const isNil = isMarkedNil(element, path, ctx.state);
+  const isEngagedHere = isFieldEngaged(element, path, ctx.state);
+  const isOwed = !isNil && (element.isRequired ? active : element.children.length > 0 && isEngagedHere);
 
+  // The field's own attributes (§4): asked for once the field itself is there.
+  const attributeColors = element.children.map((a) => walkNode(a, path, element.isRequired ? active : isEngagedHere, ctx));
+
+  let color = isNil ? 'Green' : computeColor(element, value, active);
   if (isEmpty(value)) {
-    if (element.isRequired && active) {
+    if (isOwed) {
+      color = 'Red';
       pushError(ctx, path, 'completeness', isAttribute(element) ? 'Required attribute is missing' : 'Required field is empty');
     }
+  } else if (isNil && !isEmpty(valueAt(ctx, path))) {
+    color = 'Red';
+    pushError(ctx, path, 'choice', NIL_WITH_CONTENT);
   } else {
     // A filled field that breaks its own facets is wrong whether or not its
     // subtree is active — the user typed it, so activation isn't in question.
@@ -299,12 +322,25 @@ function walkLeaf(element, path, active, ctx) {
     if (!result.valid) pushError(ctx, path, 'format', result.message);
   }
 
-  return setColor(ctx, path, computeColor(element, value, active));
+  setColor(ctx, path, color);
+  // What the enclosing container or repeat instance sees is the worse of the two.
+  return attributeColors.includes('Red') ? 'Red' : color;
 }
+
+const NIL_WITH_CONTENT = 'Marked as having no value (nil), but it has one. What is entered here will not be saved';
 
 /** `childrenActive` overrides the activation the children walk in — a
  *  selected radio branch forces it (see walkRadioGroup). */
 function walkContainer(element, path, active, ctx, childrenActive = element.isRequired ? active : isActivated(ctx, element, path)) {
+  if (isMarkedNil(element, path, ctx.state)) {
+    // Nothing inside is asked for, nor written; only its attributes still count.
+    const hasContent = hasNilledContent(ctx, element, path);
+    if (hasContent) pushError(ctx, path, 'choice', NIL_WITH_CONTENT);
+    const colors = element.children.map((child) => walkNode(child, path, isAttribute(child), isAttribute(child) ? ctx : { ...ctx, errors: [] }));
+    const attributesRed = element.children.some((child, i) => isAttribute(child) && colors[i] === 'Red');
+    return setColor(ctx, path, hasContent || attributesRed ? 'Red' : 'Green');
+  }
+
   const color = setColor(ctx, path, containerColor(ctx, element, path, active));
 
   // Always recurse for colors (every rendered control needs one), and let each
@@ -482,9 +518,14 @@ const anyValueVisitor = {
   // An existing instance counts on its own, even blank: the row exists
   // because somebody created it. See walkRepeating's instance comment.
   repeating: (el, path, ctx) => instanceCount(ctx.state, path) > 0,
-  leaf: (el, path, ctx) => hasEnteredValueAt(ctx, path),
+  leaf: (el, path, ctx) => isFieldEngaged(el, path, ctx.state),
   container: (el, path, ctx) => hasAnyDescendantValue(ctx, el, path),
 };
+
+/** Is there anything in a container marked nil besides its attributes? */
+function hasNilledContent(ctx, element, path) {
+  return element.children.some((c) => !isAttribute(c) && walkSchema(c, path, anyValueVisitor, ctx));
+}
 
 function hasAnyDescendantValue(ctx, element, path) {
   return element.children.some((c) => walkSchema(c, path, anyValueVisitor, ctx));
@@ -505,7 +546,7 @@ export function isEngaged(element, path, state) {
  */
 const branchContentVisitor = {
   ...anyValueVisitor,
-  leaf: (el, path, ctx) => (el.isRequired && el.fixedValue != null) || hasEnteredValueAt(ctx, path),
+  leaf: (el, path, ctx) => (el.isRequired && el.fixedValue != null) || isFieldEngaged(el, path, ctx.state),
   container: (el, path, ctx) => hasBranchContent(ctx, el, path),
 };
 
@@ -563,7 +604,8 @@ const requiredCompleteVisitor = {
     }
     return true;
   },
-  leaf: (el, path, ctx) => !el.isRequired || isLeafComplete(ctx, el, path), // an untouched optional field never blocks
+  // An untouched optional field never blocks; one with only an attribute filled in does.
+  leaf: (el, path, ctx) => !(el.isRequired || (el.children.length > 0 && isFieldEngaged(el, path, ctx.state))) || isLeafComplete(ctx, el, path),
   container(el, path, ctx) {
     if (!el.isRequired && !isActivated(ctx, el, path)) return true;
     return allRequiredChildrenComplete(ctx, el, path);
@@ -571,6 +613,7 @@ const requiredCompleteVisitor = {
 };
 
 function allRequiredChildrenComplete(ctx, element, path) {
+  if (isMarkedNil(element, path, ctx.state)) return isNilComplete(ctx, element, path);
   return element.children.every((c) => walkSchema(c, path, requiredCompleteVisitor, ctx));
 }
 
@@ -587,13 +630,20 @@ const strictlyCompleteVisitor = {
     return !!option && isBranchStrictlyComplete(ctx, option, choicePath);
   },
   repeating: (el, path, ctx) => everyInstanceComplete(ctx, el, path, allChildrenComplete),
-  leaf: (el, path, ctx) => isLeafComplete(ctx, el, path),
+  // "Anything else" and "no value" are not things to fill in, so they never hold a section back.
+  leaf: (el, path, ctx) => ((el.isNil || (el.wildcard && !el.isRequired)) && isEmpty(valueAt(ctx, path))) || isLeafComplete(ctx, el, path),
   container: (el, path, ctx) => allChildrenComplete(ctx, el, path) && hasAnyDescendantValue(ctx, el, path),
 };
 
 function allChildrenComplete(ctx, element, path) {
   if (!element.children || element.children.length === 0) return false;
+  if (isMarkedNil(element, path, ctx.state)) return isNilComplete(ctx, element, path);
   return element.children.every((c) => walkSchema(c, path, strictlyCompleteVisitor, ctx));
+}
+
+/** A container marked nil owes its attributes and nothing else. */
+function isNilComplete(ctx, element, path) {
+  return !hasNilledContent(ctx, element, path) && element.children.every((c) => !isAttribute(c) || isAttributeInOrder(ctx, c, joinPath(path, c.elementName)));
 }
 
 /**

@@ -18,6 +18,9 @@
 // Callers get `false`/`null` and decide whether to say anything — see
 // ui/autosave.js, which surfaces one quiet notice instead of failing per-write.
 
+import { joinPath, walkSchema, instancePath, instanceCount, isLeafLike } from './parser.js';
+import { isEmpty } from './coloringService.js';
+
 const DB_NAME = 'xmlEditorAutosave';
 const DB_VERSION = 2; // 2 added RECENT_STORE
 const STORE_NAME = 'snapshots';
@@ -104,7 +107,7 @@ export function computeSchemaKey(fileTextMap, rootFileName, rootElementName) {
  * @param {Map<string, object>} args.formStates formEngine.getAllFormStates()
  * @returns {object} the snapshot record
  */
-export function buildSnapshot({ schemaKey, packetName, instanceKeys, formStates }) {
+export function buildSnapshot({ schemaKey, packetName, instanceKeys, formStates, rootAttributes = [] }) {
   const states = {};
   for (const [storedKey, state] of formStates) {
     states[storedKey] = {
@@ -125,6 +128,7 @@ export function buildSnapshot({ schemaKey, packetName, instanceKeys, formStates 
     // keyed the way FormEngine keys it (lower-cased) and is re-paired with
     // these on restore — see ui/autosave.js's restore handler.
     instanceKeys: instanceKeys.map((k) => k.toString()),
+    rootAttributes, // the loaded document's, see xmlReader.js readPacket
     formStates: states,
     formStateCount: Object.keys(states).length,
   };
@@ -149,6 +153,35 @@ export function migrateLegacyCounts(state) {
       if (match) counts[match[1]] = Math.max(counts[match[1]] ?? count, Number(match[2]) + 1);
     }
   }
+  return state;
+}
+
+/**
+ * Snapshots saved before Phase 14 hold a repeating plain field's one value at
+ * the field's own path; it now repeats under a synthetic Entry. Moves such a
+ * value into the first row, in place.
+ */
+export function migrateRepeatingFields(state, formElement) {
+  const { fieldValues, repeatingInstanceCounts: counts } = state;
+  const walkChildren = (el, path) => el.children.forEach((c) => walkSchema(c, path, visitor));
+  const visitor = {
+    radioGroup: walkChildren,
+    container: walkChildren,
+    leaf() {},
+    repeating(el, path) {
+      const [field] = el.children;
+      const oldKey = joinPath(path.slice(0, -el.elementName.length - 1), field?.elementName ?? '').toLowerCase();
+      if (el.isGeneratedWrapper && el.children.length === 1 && isLeafLike(field) && oldKey in fieldValues) {
+        if (!isEmpty(fieldValues[oldKey]) && !instanceCount(state, path)) {
+          fieldValues[joinPath(instancePath(path, 0), field.elementName).toLowerCase()] = fieldValues[oldKey];
+          counts[path.toLowerCase()] = 1;
+        }
+        delete fieldValues[oldKey];
+      }
+      for (let i = 0; i < instanceCount(state, path); i++) walkChildren(el, instancePath(path, i));
+    },
+  };
+  walkSchema(formElement, '', visitor);
   return state;
 }
 

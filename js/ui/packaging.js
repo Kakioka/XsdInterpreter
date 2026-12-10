@@ -12,9 +12,9 @@
 // data against the XSD is a skippable warning (step 4, "option to continue or
 // cancel"). This module keeps that split literally: exportProfile's
 // validatePackage() blocks the Create click outright;
-// validation.validateSchema() only asks for confirmation (dialogs.js).
+// validation.validatePacket() only asks for confirmation (dialogs.js).
 
-import { validateSchema } from './validation.js';
+import { validatePacket } from './validation.js';
 import { isEmpty } from '../core/coloringService.js';
 import { buildPackage } from '../core/packager.js';
 import { validateProfile, validatePackage, activeValues, isBlank } from '../core/exportProfile.js';
@@ -386,7 +386,7 @@ async function handleCreateClicked() {
   // block — this packet may legitimately be filed incomplete during testing.
   if (_appState.manifest && _appState.schemaParser) {
     _appState.formEngine.flushRegisteredControls();
-    const schemaErrors = validateSchema(_appState.instanceKeys, _appState.formEngine.getAllFormStates(), _appState.schemaParser);
+    const schemaErrors = validatePacket(_appState);
     if (schemaErrors.length > 0) {
       const proceed = await confirmAction(
         'Package with validation issues?',

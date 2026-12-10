@@ -428,23 +428,17 @@ strategy and no pluggable chain.
 preferred there and the web app is splitting CamelCase instead, every label on every form is
 wrong. Cheap to check, potentially high-impact.
 
-### 2.6 `xs:redefine`, `xs:union`/`xs:list`, identity constraints, substitution groups, wildcards, mixed content, `xsi:nil`
+### 2.6 `xs:redefine`, `xs:union`/`xs:list`, identity constraints, substitution groups, wildcards, mixed content, `xsi:nil` — **DONE**
 
-Already inventoried with per-construct evidence in `dev/PHASE9_DRYRUN_FINDINGS.md`. Two of its
+*The last nine were done in Phase 14 of `dev/IMPLEMENTATION_ORDER.md`.*
+
+Inventoried with per-construct evidence in `dev/PHASE9_DRYRUN_FINDINGS.md`. Two of its
 twelve findings — #0 (directly-repeating elements) and #11 (`complexContent`/`extension`) —
 have since been **fixed**: `_finishComplexType` now sets `isRepeating` from the referencing
 particle's `maxOccurs`, and `_resolveEffectiveParticles`/`_resolveEffectiveAttributeEls` follow
 the base chain. **Phase 10** (`dev/IMPLEMENTATION_ORDER.md`) fixed #4 (`xs:union`/`xs:list`) and
 found and fixed three more by validating real-schema output with libxml2: `fixed` values, empty
-skeletons of untouched optional sections, and choice-typed elements losing their tag. Nine stand,
-none used by the real schema set; the summary table there is current.
-
-These matter *more* for a domain-agnostic tool, not less: a tool that accepts arbitrary schemas
-cannot assume its input avoids the constructs it doesn't model. The spec's §25 now cites a real
-production schema set, so Phase 9's "gated on obtaining a real schema" precondition is at least
-partly satisfied — these can be scheduled. See also C.2 in `dev/IMPROVEMENT_BACKLOG.md`: a real
-validator removes most of this list at once, which is the more general fix than hand-modelling
-each construct.
+skeletons of untouched optional sections, and choice-typed elements losing their tag.
 
 ---
 
@@ -612,8 +606,8 @@ backlog's own ordering. Kept here for the rationale.
 8. **2.2 (schema diff)** last. It is the largest single item (~2,100 LOC equivalent) and is
    wholly independent of the form editor; it also needs the `_sourceFile` flattener annotation
    built first.
-9. ~~**2.6 / Phase 9 constructs.**~~ **Done as far as the real set needs** — see
-   `dev/IMPLEMENTATION_ORDER.md` Phase 10.
+9. ~~**2.6 / Phase 9 constructs.**~~ **Done** — see `dev/IMPLEMENTATION_ORDER.md` Phases 10
+   and 14.
 
 ## Open question for the spec
 

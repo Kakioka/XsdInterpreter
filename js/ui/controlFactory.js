@@ -26,6 +26,8 @@ export function create(element) {
       return createCheckbox();
     case 'Dropdown':
       return createSelect(element);
+    case 'RawXml':
+      return createXmlInput();
     default:
       return createTextInput(element); // defensive fallback — every ElementKind above is a leaf kind
   }
@@ -102,6 +104,13 @@ function createDateInput(element) {
 function createCheckbox() {
   const input = document.createElement('input');
   input.type = 'checkbox';
+  return input;
+}
+
+function createXmlInput() {
+  const input = document.createElement('textarea');
+  input.rows = 2; // grows with its content, where the browser can (main.css)
+  input.spellcheck = false;
   return input;
 }
 

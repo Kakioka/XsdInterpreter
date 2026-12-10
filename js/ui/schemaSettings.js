@@ -1,6 +1,6 @@
 // js/ui/schemaSettings.js — "Schema Settings" dialog: the per-schema overrides
-// for which attribute identifies an instance of a repeatable form, and for
-// field widths.
+// for which attribute identifies an instance of a repeatable form, for field
+// widths, and for the xsi:schemaLocation saved files carry (§10).
 //
 // dev/PARITY_GAP_ANALYSIS.md 1.5 and 2.1 (spec §7 "Field Sizing"). The heuristic is parser.js's
 // selectInstanceIdSource; persistence is settingsStore.js. Built into the
@@ -54,7 +54,7 @@ function openDialog() {
   const formNames = repeatableForms(manifest.sections);
   const attributeNames = new Set();
   for (const name of formNames) {
-    for (const attr of schemaParser.parseGlobalElement(name)?.children.filter(isAttribute) ?? []) attributeNames.add(attr.elementName);
+    for (const attr of schemaParser.parseGlobalElement(name)?.children.filter((c) => isAttribute(c) && !c.isNil && !c.wildcard) ?? []) attributeNames.add(attr.elementName);
   }
 
   const dialog = document.createElement('div');
@@ -109,7 +109,8 @@ function openDialog() {
   sizes.id = 'schema-settings-field-sizes';
   sizes.spellcheck = false;
   sizes.placeholder = '{ "ZIPCode": "Small", "Notes": "Full" }';
-  const storedSizes = loadSchemaSettings(_appState.schemaSettingsKey).fieldSizeOverrides;
+  const stored = loadSchemaSettings(_appState.schemaSettingsKey);
+  const storedSizes = stored.fieldSizeOverrides;
   sizes.value = storedSizes && Object.keys(storedSizes).length ? JSON.stringify(storedSizes, null, 2) : '';
   const sizesNote = document.createElement('p');
   sizesNote.className = 'hint';
@@ -118,7 +119,20 @@ function openDialog() {
   sizesError.id = 'schema-settings-error';
   sizesError.setAttribute('role', 'alert');
 
-  body.append(label, select, list, note, sizesLabel, sizes, sizesNote, sizesError);
+  const locationLabel = document.createElement('label');
+  locationLabel.htmlFor = 'schema-settings-location';
+  locationLabel.textContent = 'Schema location to write in saved XML';
+  const location = document.createElement('input');
+  location.type = 'text';
+  location.id = 'schema-settings-location';
+  location.spellcheck = false;
+  location.placeholder = `e.g. ${_appState.schemaSource.rootFileName}`;
+  location.value = stored.schemaLocation ?? '';
+  const locationNote = document.createElement('p');
+  locationNote.className = 'hint';
+  locationNote.textContent = 'File name or web address of the schema, for programs that look it up (xsi:schemaLocation). Left empty, a file you load keeps the one it has.';
+
+  body.append(label, select, list, note, sizesLabel, sizes, sizesNote, sizesError, locationLabel, location, locationNote);
 
   const footer = document.createElement('div');
   footer.id = 'schema-settings-footer';
@@ -141,9 +155,11 @@ function openDialog() {
     }
     schemaParser.instanceIdSource = toSetting(select.value);
     setFieldSizeOverrides(fieldSizeOverrides);
-    const stored = updateSchemaSettings(_appState.schemaSettingsKey, { instanceIdSource: schemaParser.instanceIdSource, fieldSizeOverrides });
+    // In the value, spaces separate a namespace from its location.
+    const schemaLocation = location.value.trim().replace(/\s+/g, '%20');
+    const saved = updateSchemaSettings(_appState.schemaSettingsKey, { instanceIdSource: schemaParser.instanceIdSource, fieldSizeOverrides, schemaLocation });
     toolbar.setStatus(
-      !stored
+      !saved
         ? 'Schema settings apply to this session only (browser storage is unavailable)'
         : isDataStored()
           ? 'Schema settings saved'

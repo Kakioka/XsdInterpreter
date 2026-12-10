@@ -24,6 +24,8 @@
 
 import { validateFieldValue, analyzeForm } from '../core/coloringService.js';
 import { FormInstanceKey, keyOf, createEmptyFormState } from '../core/formEngine.js';
+import { buildPacketDocument } from '../core/xmlWriter.js';
+import { checkIdentityConstraints } from '../core/identityConstraints.js';
 import { expandAncestors } from './collapse.js';
 import { setStatus } from './toolbar.js';
 import { isBusyOverlayVisible } from './modal.js';
@@ -73,11 +75,27 @@ export function validateSchema(orderedInstanceKeys, allFormStates, schemaParser)
   return errors;
 }
 
+/** The rules that compare values across the packet (xs:key / unique / keyref,
+ *  §16), checked on the XML it would be saved as. Same error shape. */
+function identityErrors({ manifest, instanceKeys, formEngine, schemaParser, targetNamespace }) {
+  if (!schemaParser.hasIdentityConstraints) return [];
+  // Copies: building the document fills in missing instance ids.
+  const states = new Map([...formEngine.getAllFormStates()].map(([key, s]) => [key, { ...s, fieldValues: { ...s.fieldValues } }]));
+  return checkIdentityConstraints(buildPacketDocument(manifest, states, instanceKeys, schemaParser, targetNamespace)).map(
+    ({ instanceKey, ...error }) => ({ formName: instanceKey.formName, instanceKey: instanceKey.toString(), ...error })
+  );
+}
+
+/** Everything wrong with the open packet: each form on its own, then across them. */
+export function validatePacket(appState) {
+  return [...validateSchema(appState.instanceKeys, appState.formEngine.getAllFormStates(), appState.schemaParser), ...identityErrors(appState)];
+}
+
 // ---------------------------------------------------------------------------
 // Validation Panel (§16 "Validation Panel")
 // ---------------------------------------------------------------------------
 
-const KIND_LABELS = { completeness: 'Missing', format: 'Invalid', occurrence: 'Count', choice: 'Choice', unmatched: 'Unrecognized' };
+const KIND_LABELS = { completeness: 'Missing', format: 'Invalid', occurrence: 'Count', choice: 'Choice', identity: 'Reference', unmatched: 'Unrecognized' };
 
 let _appState = null;
 let _switchToForm = null;
@@ -109,9 +127,7 @@ export function wireValidation({ appState, switchToForm }) {
 function runValidationFromToolbar() {
   if (!_appState?.manifest) return;
   _appState.formEngine.flushRegisteredControls(); // catch an in-progress edit that hasn't reached `blur`/`change` yet
-  const allFormStates = _appState.formEngine.getAllFormStates();
-  const errors = validateSchema(_appState.instanceKeys, allFormStates, _appState.schemaParser);
-  renderResults(errors);
+  renderResults(validatePacket(_appState));
 }
 
 export function closeValidationPanel() {
@@ -226,7 +242,7 @@ function highlightTarget(target) {
   target.classList.add('validation-flash');
   target.addEventListener('animationend', () => target.classList.remove('validation-flash'), { once: true });
   // The first control actually shown — a section with no rows offers its Add button.
-  const input = target.matches('input, select') ? target : [...target.querySelectorAll('input, select, .add-btn')].find((el) => el.getClientRects().length);
+  const input = target.matches('input, select, textarea') ? target : [...target.querySelectorAll('input, select, textarea, .add-btn')].find((el) => el.getClientRects().length);
   input?.focus({ preventScroll: true });
 }
 
@@ -238,7 +254,7 @@ const follows = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_P
 
 /**
  * Moves to the next problem after the focused field (`backward`: the previous one before it) — the same activation-gated
- * walk Validate reports (validateSchema), so the two never disagree — and on
+ * checks Validate reports (validatePacket), so the two never disagree — and on
  * into the later forms, wrapping round to the first. Unmatched XML fields are
  * left out: there is nothing on the form to go to.
  */
@@ -252,6 +268,7 @@ export function jumpToNextIncomplete(backward = false) {
   const start = Math.max(0, keys.findIndex((k) => k.equals(_appState.currentInstanceKey)));
   const step = backward ? -1 : 1;
   const ahead = backward ? (after, el) => follows(el, after) : follows;
+  const acrossForms = identityErrors(_appState);
 
   // i = 0 is the current form from the focus on (from the top without one —
   // the bottom going back); i = keys.length wraps round to it again for the
@@ -260,7 +277,10 @@ export function jumpToNextIncomplete(backward = false) {
     if (i === keys.length && !active) break;
     const key = keys[(((start + step * i) % keys.length) + keys.length) % keys.length];
     const after = i === 0 ? active : null;
-    const errors = validateSchema([key], states, _appState.schemaParser).filter((e) => e.kind !== 'unmatched');
+    const errors = [
+      ...validateSchema([key], states, _appState.schemaParser).filter((e) => e.kind !== 'unmatched'),
+      ...acrossForms.filter((e) => e.instanceKey === key.toString()),
+    ];
     if (!errors.length) continue;
     if (!_appState.currentInstanceKey?.equals(key)) _switchToForm(key);
     const targets = errors

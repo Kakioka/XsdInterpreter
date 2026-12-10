@@ -342,7 +342,7 @@ test('rejectsEdit refuses only edits that push past a limit or deepen an overrun
 test('generated values satisfy length and the exclusive bounds', () => {
   const values = generateValues(
     {
-      elementName: 'Root', kind: 'Section', children: [parsed.Cusip, parsed.Over1000, parsed.Below],
+      elementName: 'Root', kind: 'GroupContainer', children: [parsed.Cusip, parsed.Over1000, parsed.Below],
       validationRules: [], enumerationValues: [], isRequired: true, elementPath: 'Root',
     },
     {},
@@ -363,7 +363,7 @@ test('generated values satisfy inherited facets, padding with a pattern-legal ch
       namedType('TwoPlaceRatioType', 'RatioType', '<xs:fractionDigits value="2"/>'),
   );
   const root = {
-    elementName: 'Root', kind: 'Section', children: [port.Port, port.Ratio],
+    elementName: 'Root', kind: 'GroupContainer', children: [port.Port, port.Ratio],
     validationRules: [], enumerationValues: [], isRequired: true, elementPath: 'Root',
   };
   const { values } = generateValues(root, {});

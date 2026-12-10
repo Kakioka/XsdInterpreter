@@ -355,7 +355,7 @@
         const { doc } = flattenFromRoot(files, findRootFileCandidates(files)[0]);
         const [rootName] = findRootElementCandidates(doc);
         const schemaParser = new SchemaParser(doc, rootName);
-        schemaSettingsUi.wireSchemaSettings({ appState: { manifest: analyzePacket(doc, rootName), schemaParser, schemaSettingsKey: 'phase8' } });
+        schemaSettingsUi.wireSchemaSettings({ appState: { manifest: analyzePacket(doc, rootName), schemaParser, schemaSettingsKey: 'phase8', schemaSource: { rootFileName: 'root.xsd' } } });
         document.getElementById('schema-settings-btn').click();
         const overlay = document.getElementById('schema-settings-overlay');
         const select = document.getElementById('schema-settings-id-source');

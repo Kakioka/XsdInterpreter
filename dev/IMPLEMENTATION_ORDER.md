@@ -691,6 +691,42 @@ and after the fix; harnesses 1–8 all passing. **Not verified:** Firefox/Safari
 
 ---
 
+## Phase 14 — The remaining XSD constructs — **DONE**
+
+At the user's request, all nine open findings of `dev/PHASE9_DRYRUN_FINDINGS.md`, rather than
+waiting for a schema that needs them: qualified attributes, `xsi:schemaLocation`, several
+namespaces, identity constraints, substitution groups, wildcards, mixed content, `xsi:nil`,
+`xs:redefine`. New modules: `js/core/rawXml.js`, `js/core/identityConstraints.js`. Spec: §3
+"Namespaces", §4, §10, §11, §16 "Identity constraints".
+
+**Gaps found while researching them, fixed too** (the first two lost data in the real set's shapes
+or common ones):
+
+- Attributes on a value (`<Amount referenceId="…">`) were dropped on load.
+- A repeating plain field (`<Phone maxOccurs="5">`) and a repeating `xs:choice` kept one value.
+- Prefixed type names other than the built-ins', `xs:attribute ref`, attributes inherited through a
+  restriction, and unqualified local elements.
+- Types nested inside themselves never finished parsing.
+- In a repeating section, picking a choice in one row cleared the others' radio buttons.
+
+**Changed output:** an anonymous repeating `xs:sequence` (`PriorNameList`, `LineItems`) is written
+as one container tag holding every entry, which is what the schema means. It used to repeat the
+container's tag, which no validator accepts. Files saved the old way still load.
+
+**Decisions taken** (by me, not yet reviewed by the user):
+
+- **Wildcards and mixed content are edited as XML text.** There is nothing in the schema to build
+  fields from, and nothing is lost.
+- **Reading is lenient about namespaces** except where the schema uses one name in several.
+- **`xsi:schemaLocation` is off until set** per schema; a loaded file keeps the one it has.
+- **Optional repeating fields start with no rows**, like every other repeating section.
+
+**Verified:** `npm test`; harnesses 1–9 and a scratch walk through the real app in headless Edge;
+filled N-11 and N-15 packets and the round-trip test documents against .NET's XSD validator.
+**Not verified:** Firefox/Safari, or any of the nine against a real schema.
+
+---
+
 ## Standing reminder
 
 **B A.6** needs no scheduled work — it's already correct; it's listed in the backlog purely as a

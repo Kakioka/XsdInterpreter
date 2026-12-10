@@ -129,8 +129,11 @@ export function buildCatalog(fileTextMap, { prefix = null } = {}) {
     targetNamespace ??= schema.getAttribute('targetNamespace') || null;
     const lines = lineIndex(doc, text);
     const b = new CatalogBuilder(lines);
-    for (const el of xsChildren(schema)) {
-      const name = el.getAttribute('name');
+    const isRedefine = (el) => el.localName === 'redefine';
+    for (const el of xsChildren(schema).flatMap((c) => (isRedefine(c) ? xsChildren(c) : [c]))) {
+      const ownName = el.getAttribute('name');
+      // Beside the original of the same name, which is still in its own file.
+      const name = ownName && isRedefine(el.parentNode) ? `${ownName} (redefined)` : ownName;
       const byName = constructs[el.localName];
       if (!name || !byName || byName.has(name)) continue;
       byName.set(name, { sourceFile: path, line: lines.get(el), documentation: documentationOf(el), ...b.build(el) });

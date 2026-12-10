@@ -9,7 +9,7 @@
 // agree with all of them on what the schema means and what a field's own path
 // is, or generated values would land under keys nothing else ever reads.
 
-import { walkSchema, instancePath, resolveOption } from './parser.js';
+import { joinPath, walkSchema, instancePath, resolveOption } from './parser.js';
 import { inputConstraints } from './facets.js';
 
 // ---------------------------------------------------------------------------
@@ -244,8 +244,9 @@ function getEffectiveFilter(options) {
 function fillLeaf(element, path, values, options) {
   const filter = getEffectiveFilter(options);
   if (filter && !filter(element)) return;
-  if (element.fixedValue != null) return; // the writer supplies a fixed value itself
-  values[path.toLowerCase()] = generateLeafValue(element);
+  if (element.isNil || element.wildcard) return; // "no value", and XML only the sender can know
+  if (element.fixedValue == null) values[path.toLowerCase()] = generateLeafValue(element); // the writer supplies a fixed value itself
+  for (const attr of element.children ?? []) fillLeaf(attr, joinPath(path, attr.elementName), values, options);
 }
 
 /** Picks (or reuses) the branch to fill: an existing selection in

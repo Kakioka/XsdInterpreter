@@ -9,7 +9,7 @@
 import {
   isAttribute,
   isTransparent,
-  isRepeatingContentContainer,
+  isMarkedNil,
   joinPath,
   hasPathPrefix,
   walkSchema,
@@ -18,9 +18,11 @@ import {
   resolveOption,
   findSectionAncestry,
   sortInstanceKeys,
+  XSI_NS,
 } from './parser.js';
 import { keyOf } from './formEngine.js';
-import { isEmpty, isEngaged } from './coloringService.js';
+import { isEmpty, isEngaged, isFieldEngaged } from './coloringService.js';
+import { parseRawXml, isNamespaceDeclaration } from './rawXml.js';
 import { findInstanceIdAttribute, canHoldInstanceId } from './instanceIdentity.js';
 
 export function formatValue(value, schemaElement) {
@@ -52,9 +54,31 @@ function hasDataUnder(pathPrefix, fieldValues) {
 // every call.
 let _doc = null;
 let _targetNamespace = null;
+// DOM element → where its value came from, for identityConstraints.js.
+let _trace = new Map();
+let _instanceKey = null;
 
-function createElement(tagName) {
-  return _targetNamespace ? _doc.createElementNS(_targetNamespace, tagName) : _doc.createElement(tagName);
+/** `named` is a SchemaElement, a manifest section or the manifest: anything
+ *  with an xmlName and the namespace its own file gave it ('' = none). */
+function createElement(named) {
+  const namespace = named.namespace ?? _targetNamespace;
+  return _doc.createElementNS(namespace || null, named.xmlName ?? named.elementName);
+}
+
+/** The usual prefix where there is one, else q, q2, … per namespace in scope. */
+function prefixFor(el, namespace) {
+  if (namespace === XSI_NS) return 'xsi';
+  if (namespace === 'http://www.w3.org/XML/1998/namespace') return 'xml';
+  for (let i = 1; ; i++) {
+    const prefix = i === 1 ? 'q' : `q${i}`;
+    const inUse = Array.from(el.attributes).find((a) => a.prefix === prefix);
+    if (!inUse || inUse.namespaceURI === namespace) return prefix;
+  }
+}
+
+function setAttribute(el, name, value, namespace) {
+  if (namespace) el.setAttributeNS(namespace, `${prefixFor(el, namespace)}:${name}`, value);
+  else el.setAttribute(name, value);
 }
 
 /** Ensures the written XML carries the same instance id the reader would derive
@@ -80,17 +104,46 @@ export function syncInstanceIdAttribute(schemaElement, state, instanceKey) {
  *   order among one form's own instances is taken from here.
  * @param {{parseGlobalElement: (name:string)=>object|null}} schemaParser
  * @param {string|null} [targetNamespace]
+ * @param {{name: string, value: string, namespace: string|null}[]} [rootAttributes]
+ *   further attributes for the packet root: what the loaded document carried,
+ *   and xsi:schemaLocation (§10)
  * @returns {string}
  */
-export function buildPacketXml(manifest, allFormStates, orderedInstanceKeys, schemaParser, targetNamespace = null) {
+export function buildPacketXml(manifest, allFormStates, orderedInstanceKeys, schemaParser, targetNamespace = null, rootAttributes = []) {
+  const { root } = buildPacketDocument(manifest, allFormStates, orderedInstanceKeys, schemaParser, targetNamespace, rootAttributes);
+  indent(root, 0);
+  return new XMLSerializer().serializeToString(root);
+}
+
+/**
+ * The packet root's attributes with `xsi:schemaLocation` pointing at `location`
+ * (the per-schema setting), in place of whatever the loaded document said. No
+ * location leaves `rootAttributes` as they were.
+ */
+export function withSchemaLocation(rootAttributes, targetNamespace, location) {
+  if (!location) return rootAttributes;
+  const others = rootAttributes.filter((a) => a.namespace !== XSI_NS || !/schemaLocation$/i.test(a.name));
+  const own = targetNamespace ? { name: 'schemaLocation', value: `${targetNamespace} ${location}` } : { name: 'noNamespaceSchemaLocation', value: location };
+  return [{ ...own, namespace: XSI_NS }, ...others];
+}
+
+/**
+ * The document buildPacketXml serializes, with `trace`: each DOM element → the
+ * SchemaElement (or manifest section), field path and form instance it was
+ * written from.
+ */
+export function buildPacketDocument(manifest, allFormStates, orderedInstanceKeys, schemaParser, targetNamespace = null, rootAttributes = []) {
   _targetNamespace = targetNamespace || null;
-  _doc = document.implementation.createDocument(_targetNamespace, '', null); // qualifiedName '' → no document element yet
-  const root = createElement(manifest.packetName);
+  _trace = new Map();
+  _doc = document.implementation.createDocument(null, '', null); // qualifiedName '' → no document element yet
+  const root = createElement({ ...manifest, elementName: manifest.packetName });
+  _trace.set(root, { element: manifest });
   _doc.appendChild(root);
+  for (const { name, value, namespace } of rootAttributes) setAttribute(root, name, value, namespace);
   // The packet root's `fixed` attributes (§5) — e.g. a schema-version stamp
   // like stateSchemaVersion. A required one must be present for the document
   // to be valid, and an optional one can only ever hold this value.
-  for (const { name, value } of manifest.fixedAttributes || []) root.setAttribute(name, value);
+  for (const { name, value, namespace } of manifest.fixedAttributes || []) setAttribute(root, name, value, namespace);
 
   // Leaf forms nested under a wrapper section (e.g. FormN11/SchCR under
   // ReturnDataState) must be written inside that wrapper's own element, not as
@@ -101,11 +154,12 @@ export function buildPacketXml(manifest, allFormStates, orderedInstanceKeys, sch
     const ancestry = findSectionAncestry(manifest.sections, formName) || [];
     let parent = root;
     let pathKey = '';
-    for (const name of ancestry) {
-      pathKey = pathKey ? `${pathKey}.${name}` : name;
+    for (const section of ancestry) {
+      pathKey = joinPath(pathKey, section.elementName);
       let wrapperEl = wrapperElByPath.get(pathKey);
       if (!wrapperEl) {
-        wrapperEl = createElement(name);
+        wrapperEl = createElement(section);
+        _trace.set(wrapperEl, { element: section });
         parent.appendChild(wrapperEl);
         wrapperElByPath.set(pathKey, wrapperEl);
       }
@@ -120,41 +174,26 @@ export function buildPacketXml(manifest, allFormStates, orderedInstanceKeys, sch
     const schemaElement = schemaParser.parseGlobalElement(instanceKey.formName);
     if (!schemaElement) continue;
     syncInstanceIdAttribute(schemaElement, state, instanceKey);
+    _instanceKey = instanceKey;
     buildNodes(resolveTargetParent(instanceKey.formName), schemaElement, state);
   }
 
-  return prettyPrintXml(new XMLSerializer().serializeToString(root));
+  return { root, trace: _trace };
 }
 
 /**
- * Reformats a compact, single-line XML string (as XMLSerializer produces it)
- * into one element per line, indented by nesting depth — readability only, no
- * semantic change. Safe to do as a pure string/token pass, no re-parse
- * needed: XML well-formedness requires a literal `<` inside attribute/text
- * content to be escaped as `&lt;`, so a `<...>` token match can never
- * straddle real content by accident. This app's tree has no mixed content
- * (§22 scope), so every leaf's open tag, text, and close tag tokenize as ONE
- * unit (`<PacketId>AA0000</PacketId>`, matched whole by the first
- * alternative below, INCLUDING when empty — `<Foo></Foo>`) and land on a
- * single line — no whitespace is ever introduced INSIDE a value, only
- * BETWEEN sibling container elements (insignificant whitespace a reader's
- * `textContent`/`.children` walk already ignores — see xmlReader.js).
+ * One element per line, indented by nesting depth — readability only. Done on
+ * the tree, where it can leave alone anything that holds text: inside a value
+ * or prose with inline tags, whitespace is content.
  */
-export function prettyPrintXml(xmlString) {
-  const tokenPattern = /<([\w.:-]+)(?:\s[^>]*)?>[^<]*<\/\1>|<[^>]+>/g;
-  const tokens = xmlString.match(tokenPattern) ?? [];
-  let depth = 0;
-  const out = [];
-  for (const token of tokens) {
-    const isLeafPair = /^<([\w.:-]+)(?:\s[^>]*)?>[^<]*<\/\1>$/.test(token);
-    const isClosing = !isLeafPair && /^<\//.test(token);
-    const isSelfClosing = !isLeafPair && /\/>$/.test(token);
-    const isDeclaration = /^<\?/.test(token);
-    if (isClosing) depth = Math.max(0, depth - 1);
-    out.push(depth > 0 ? '  '.repeat(depth) + token : token);
-    if (!isLeafPair && !isClosing && !isSelfClosing && !isDeclaration) depth++;
+function indent(el, depth) {
+  const nodes = Array.from(el.childNodes);
+  if (nodes.length === 0 || nodes.some((n) => n.nodeType === 3)) return;
+  for (const node of nodes) {
+    el.insertBefore(_doc.createTextNode(`\n${'  '.repeat(depth + 1)}`), node);
+    if (node.nodeType === 1) indent(node, depth + 1);
   }
-  return out.join('\n');
+  el.appendChild(_doc.createTextNode(`\n${'  '.repeat(depth)}`));
 }
 
 /**
@@ -177,19 +216,14 @@ const writeVisitor = {
     for (let i = 0; i < count; i++) {
       const at = instancePath(path, i);
       if (element.isGeneratedWrapper) {
-        // An anonymous repeating <xs:sequence> beside sibling content (e.g.
-        // AuthenticationHeader.xsd's Submission, next to an xs:choice): the
-        // wrapper has no tag and its parent's appears once, so each
-        // repetition's fields go straight into parentEl, one after another.
-        // (When it is its parent's ONLY child the parent's tag repeats
-        // instead — see container's isRepeatingContentContainer branch.)
+        // An anonymous repeating <xs:sequence> (or choice, or plain field) has
+        // no tag of its own, so each repetition's content goes straight into
+        // parentEl, one after another: <List><A/><B/><A/><B/></List>.
         writeChildren(parentEl, element, at, state);
       } else {
         // A REAL repeating element (e.g. HI's DependentInformation): its own
         // tag is the repeating unit.
-        const el = createElement(element.elementName);
-        writeContainerBody(el, element, at, state);
-        parentEl.appendChild(el);
+        writeContainerBody(appendElement(parentEl, element, at), element, at, state);
       }
     }
   },
@@ -198,6 +232,7 @@ const writeVisitor = {
 
   leaf(element, path, parentEl, state) {
     const value = writtenValue(element, state.fieldValues[path.toLowerCase()]);
+    if (element.wildcard) return writeRawXml(parentEl, value, element);
     // The X/blank-enum checkbox idiom (see formatValue above) has no valid
     // "false" text to fall back on, so unchecked always means "omit the
     // element" — same as any other empty optional field — never an empty
@@ -205,10 +240,13 @@ const writeVisitor = {
     // false, so it keeps writing an explicit true/false either way.
     const isUncheckedXEnum = element.kind === 'Checkbox' && element.xsdDataType !== 'xs:boolean' && element.fixedValue == null && value !== true;
     const noValue = isUncheckedXEnum || isEmpty(value);
-    if (noValue && !element.isRequired) return; // omit optional empty
-    const el = createElement(element.elementName);
-    if (!noValue) el.textContent = formatValue(value, element);
-    parentEl.appendChild(el);
+    // An attribute alone is enough to write it: the user put something here.
+    if (noValue && !element.isRequired && !isFieldEngaged(element, path, state)) return; // omit optional empty
+    const el = appendElement(parentEl, element, path);
+    writeAttributes(el, element, path, state);
+    if (noValue || isMarkedNil(element, path, state)) return;
+    if (element.kind === 'RawXml') writeRawXml(el, value, element);
+    else el.textContent = formatValue(value, element);
   },
 
   /** `alwaysWrite`: the form root, or the option the user picked — never skipped. */
@@ -218,28 +256,14 @@ const writeVisitor = {
     // activation-gated (§22 invariant 30) — rightly says nothing about them.
     if (!alwaysWrite && !element.isRequired && !isEngaged(element, path, state)) return;
 
-    if (isRepeatingContentContainer(element)) {
-      // The anonymous-repeating-sequence idiom: the outer container's tag
-      // repeats once per entry, the Entry wrapper's never appears.
-      const entry = element.children.find((c) => !isAttribute(c));
-      const entryPath = joinPath(path, entry.elementName);
-      const count = instanceCount(state, entryPath);
-      for (let i = 0; i < count; i++) {
-        const el = createElement(element.elementName);
-        writeChildren(el, entry, instancePath(entryPath, i), state);
-        parentEl.appendChild(el);
-      }
-      return;
-    }
-
     // A non-repeating generated wrapper emits no tag; its name is still a path
     // segment. A real element whose type is a bare xs:choice is NOT one: XSD
     // gives every xs:element a tag (§22 invariant 28).
     if (isTransparent(element)) return writeChildren(parentEl, element, path, state);
 
-    const el = createElement(element.elementName);
+    const el = appendElement(parentEl, element, path);
     writeContainerBody(el, element, path, state);
-    if (el.children.length > 0 || el.attributes.length > 0 || element.isRequired) parentEl.appendChild(el);
+    if (el.childNodes.length === 0 && el.attributes.length === 0 && !element.isRequired) el.remove();
   },
 };
 
@@ -247,13 +271,43 @@ function writeChildren(parentEl, schemaElement, path, state) {
   for (const child of schemaElement.children) walkSchema(child, path, writeVisitor, parentEl, state);
 }
 
+/** Attached before it is filled, so a prefix its content needs is looked up in place. */
+function appendElement(parentEl, element, path) {
+  const el = createElement(element);
+  _trace.set(el, { element, path, instanceKey: _instanceKey });
+  return parentEl.appendChild(el);
+}
+
 /** schemaElement's own attributes onto `el`, then its children into it. */
 function writeContainerBody(el, schemaElement, path, state) {
+  writeAttributes(el, schemaElement, path, state);
+  if (!isMarkedNil(schemaElement, path, state)) writeChildren(el, schemaElement, path, state); // nil means: no content
+}
+
+function writeAttributes(el, schemaElement, path, state) {
   for (const attr of schemaElement.children.filter(isAttribute)) {
-    const attrValue = writtenValue(attr, state.fieldValues[joinPath(path, attr.elementName).toLowerCase()]);
-    if (!isEmpty(attrValue)) el.setAttribute(attr.elementName, formatValue(attrValue, attr));
+    const value = writtenValue(attr, state.fieldValues[joinPath(path, attr.elementName).toLowerCase()]);
+    if (isEmpty(value) || (attr.isNil && value !== true)) continue;
+    if (attr.wildcard) {
+      for (const a of parseRawXml(value, attr)?.attributes ?? []) {
+        if (!isNamespaceDeclaration(a)) setAttribute(el, a.localName, a.value, a.namespaceURI);
+      }
+    } else setAttribute(el, attr.xmlName ?? attr.elementName, formatValue(value, attr), attr.namespace);
   }
-  writeChildren(el, schemaElement, path, state);
+}
+
+/** A RawXml field's nodes into `el`. Text that isn't well-formed goes in as
+ *  text: Validate reports it, and nothing the user typed is dropped. */
+function writeRawXml(el, value, schemaElement) {
+  if (isEmpty(value)) return;
+  const raw = parseRawXml(value, schemaElement, schemaElement.wildcard ? '' : el.namespaceURI ?? '');
+  if (!raw) el.appendChild(_doc.createTextNode(value));
+  else {
+    for (const node of Array.from(raw.childNodes)) {
+      // Between an xs:any's elements, whitespace is only layout: indent() does that.
+      if (!schemaElement.wildcard || node.nodeType !== 3 || node.data.trim()) el.appendChild(_doc.importNode(node, true));
+    }
+  }
 }
 
 function writeChoice(choiceElement, choicePath, parentEl, state) {

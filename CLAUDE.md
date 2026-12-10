@@ -50,7 +50,8 @@ harness practicalities.
 4. `dev/PARITY_GAP_ANALYSIS.md` — known divergences from WPF. **Check before investigating a
    suspected bug in coloring, validation, packaging or search.**
 5. `dev/IMPROVEMENT_BACKLOG.md` — beyond-parity work; check before starting a Tier 1 item.
-6. `dev/PHASE9_DRYRUN_FINDINGS.md` — unmodeled XSD constructs; nine open, none used by the real set.
+6. `dev/PHASE9_DRYRUN_FINDINGS.md` — XSD constructs once unmodeled, all fixed; what is still not
+   checked is spec §16 "Scope caveat".
 7. `dev/IMPLEMENTATION_ORDER.md` — merged execution order; check before picking what's next.
 
 → `dev/agent-guide/reference-implementation.md` when asked "what does the original do?"
@@ -68,7 +69,7 @@ APIs — `core/` may use them.)
 
 ```
 folder of .xsd
-  → flattener.js      resolve xs:include/xs:import into one flat XSD DOM; BOM scan; targetNamespace
+  → flattener.js      resolve xs:include/import/redefine and every prefixed name into one flat XSD DOM
   → parser.js         flat DOM → SchemaElement tree + PacketManifest (analyzePacket)
   → formRenderer.js   SchemaElement tree → DOM
   → formEngine.js     central state: per-instance FormState, registered controls
@@ -84,12 +85,12 @@ folder of .xsd
 node's shape (radioGroup / repeating / attribute / leaf / container) and builds its path.
 `coloringService.js` (main walk and its completeness predicates), `xmlWriter.js`, `xmlReader.js`
 and `testDataFiller.js` are visitors over it. A new structural shape is recognized there, once.
-Still parallel, so still mirror them: the **XML-only** shapes (`isTransparent`,
-`isRepeatingContentContainer`) in `xmlWriter.js` ↔ `xmlReader.js`'s visitors, and
+Still parallel, so still mirror them: the **XML-only** shapes (`isTransparent`, nil, wildcards) in
+`xmlWriter.js` ↔ `xmlReader.js`'s visitors, and
 `formRenderer.js`, which keeps its own `kind` switch (it renders a childless GroupContainer as an
 empty fieldset, where `walkSchema` would call it a leaf). Shared predicates and path helpers
 (`isTransparent`, `isLeafLike`, `isAttribute`, `isLeaf`,
-`isRepeatingContentContainer`, `joinPath`, `hasPathPrefix`,
+`isMarkedNil`, `taggedChildren`, `matchesXmlName`, `joinPath`, `hasPathPrefix`,
 `lastPathSegment`, `instancePath`, `instanceCount`, `resolveOption`) live in `js/core/parser.js` —
 add new ones there, not locally.
 `coloringService.analyzeForm` returns colors *and* completeness errors from one walk;
@@ -98,7 +99,9 @@ add new ones there, not locally.
 ### Path conventions (`§8`)
 
 - Dot-separated, `[i]` for repeat indices: `PriorNameList.PriorNameListEntry[0].FormerName`.
-  Synthetic segments (`…Choice`, `…Entry`, `…OptionN`) are part of keys though they emit no tag.
+  Synthetic segments (`…Choice`, `…Entry`, `…OptionN`, `@nil`, `@any`) are part of keys though they
+  emit no tag.
+- Paths use `elementName`; XML uses `xmlName` + `namespace`. Usually equal, not always.
 - Extend paths with `joinPath(prefix, name)` — never `path + '.' + name` (leading-dot key at a root).
 - `FormEngine` lowercases every key; use `keyOf(instanceKey)` for state-map lookups.
 - Only *inner* repeating sections index with `[i]`; repeatable **forms** are separate `FormState`s.
@@ -138,8 +141,10 @@ Most often broken:
 - Transparent nodes (`isGeneratedWrapper`, `RadioGroup`, `SequenceContainer`) never emit an XML
   tag, but their names still contribute path segments. A *real* element whose type is a bare
   `xs:choice` is not transparent: it has a tag.
-- A repeating content container's **own** name is the tag that repeats; its `…Entry` wrapper never
-  appears in XML.
+- An `…Entry` wrapper never appears in XML: all its entries go inside the container's **one** tag.
+  (Older files repeat the container's tag; the reader still accepts them.)
+- A field can have children: its XML attributes. Ask `isLeaf`, never `children.length`.
+- Whatever a loaded document holds that no field takes must be reported as unmatched, never dropped.
 - Purge state (`purgeValuesUnderPathPrefix`) *before* removing a repeating instance's DOM; snapshot
   for undo *before* purging.
 - `isValid` ≠ completeness: emptiness is completeness, format rules are validity.
@@ -154,4 +159,3 @@ Most often broken:
 See `dev/PARITY_GAP_ANALYSIS.md` Tier 1 for the intended behavior.
 
 - `export-profiles/mef-state.profile.json` is unverified against the published manifest schema.
-- `dev/phase9-check.html` throws partway (predates Phase 3 of `dev/IMPLEMENTATION_ORDER.md`).

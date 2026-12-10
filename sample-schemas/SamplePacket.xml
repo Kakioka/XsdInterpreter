@@ -180,8 +180,6 @@
       <FormerName>Acme Sample Industries</FormerName>
       <NameUsedUntil>2010-06-30</NameUsedUntil>
       <NameChangeReason>Rebranding to reflect expanded services.</NameChangeReason>
-    </PriorNameList>
-    <PriorNameList>
       <FormerName>Acme Widgets LLC</FormerName>
       <NameUsedUntil>1998-12-31</NameUsedUntil>
       <!-- NameChangeReason omitted — optional, tests omission within repeating entry -->
@@ -252,8 +250,6 @@
       <LineCategory>A</LineCategory>
       <!-- LineDate optional — present on first entry -->
       <LineDate>2024-03-31</LineDate>
-    </LineItems>
-    <LineItems>
       <LineDescription>Consulting services - Q2</LineDescription>
       <LineAmount>50000.00</LineAmount>
       <!-- LineCategory and LineDate omitted — tests optional omission in repeating entry -->

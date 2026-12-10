@@ -5,9 +5,22 @@
 //
 // Pure logic beyond DOMParser (a browser global, not app-specific DOM rendering).
 
-import { isAttribute, isTransparent, isRepeatingContentContainer, joinPath, walkSchema, instancePath, findSectionAncestry } from './parser.js';
+import {
+  isAttribute,
+  isTransparent,
+  isRepeatingContentContainer,
+  isMarkedNil,
+  joinPath,
+  walkSchema,
+  instancePath,
+  taggedChildren,
+  matchesXmlName,
+  wildcardAllows,
+  XSI_NS,
+} from './parser.js';
 import { FormInstanceKey, createEmptyFormState } from './formEngine.js';
 import { findInstanceIdAttribute, assignInstanceIds } from './instanceIdentity.js';
+import { innerXml, nodeXml, attributesXml, isNamespaceDeclaration } from './rawXml.js';
 
 export function parseValue(rawText, schemaElement) {
   if (schemaElement.kind === 'Checkbox') {
@@ -17,27 +30,10 @@ export function parseValue(rawText, schemaElement) {
     // reaching this function) is what "unchecked" looks like on disk for
     // that flavor. A real xsd:boolean still reads true/false as written.
     return schemaElement.xsdDataType === 'xs:boolean'
-      ? rawText.trim().toLowerCase() === 'true'
+      ? /^(true|1)$/i.test(rawText.trim())
       : rawText.trim().toUpperCase() === 'X';
   }
   return rawText.trim();
-}
-
-/**
- * The set of XML tag names that could legitimately appear as a DIRECT child for
- * a given list of schema children — used only for unmatched-field detection.
- * A tagless child (a RadioGroup and its options, a
- * synthetic Entry wrapper — see isTransparent) contributes its own children's
- * possible tags instead, recursively.
- */
-function possibleDirectChildTagNames(children) {
-  const names = new Set();
-  for (const child of children) {
-    if (isAttribute(child)) continue;
-    if (isTransparent(child)) for (const name of possibleDirectChildTagNames(child.children)) names.add(name);
-    else names.add(child.elementName.toLowerCase());
-  }
-  return names;
 }
 
 /**
@@ -46,6 +42,9 @@ function possibleDirectChildTagNames(children) {
  * @param {{parseGlobalElement:(name:string)=>object|null}} schemaParser
  * @param {Object<string, string[]>} [rememberedIds] form name → instance ids this
  *   exact document was saved with (settingsStore.recallInstanceIds)
+ * @param {object} [envelope] filled in with what belongs to no form:
+ *   `rootAttributes` (handed back to buildPacketXml, so saving keeps them) and
+ *   `unmatched` (elements outside every form, as `{xmlPath, value}`)
  * @returns {Map<string, object>} key.toString() (natural case — see note below) → FormState
  *
  * Keyed by the NATURAL-CASE FormInstanceKey.toString(), not the lowercased
@@ -54,201 +53,228 @@ function possibleDirectChildTagNames(children) {
  * into FormEngine (whose own restoreFormState() re-applies keyOf() itself, so
  * its case-insensitivity guarantee (§6) is unaffected either way).
  */
-export function readPacket(xmlString, manifest, schemaParser, rememberedIds = {}) {
+export function readPacket(xmlString, manifest, schemaParser, rememberedIds = {}, envelope = {}) {
   const doc = new DOMParser().parseFromString(xmlString, 'application/xml');
   const parserError = doc.getElementsByTagName('parsererror')[0];
   if (parserError) throw new Error(`Failed to parse XML: ${parserError.textContent.trim()}`);
 
   const result = new Map();
+  const root = doc.documentElement;
+  envelope.unmatched = [];
+  envelope.rootAttributes = Array.from(root.attributes)
+    .filter((a) => !isNamespaceDeclaration(a))
+    .map((a) => ({ name: a.localName, value: a.value, namespace: a.namespaceURI }));
 
-  // A leaf form nested under a wrapper section (e.g. FormN11/SchCR under
-  // ReturnDataState) lives inside that wrapper's own XML element, not as a
-  // direct child of the packet root — descend the ancestry chain to find it.
-  function resolveParentDomEl(formName) {
-    const ancestry = findSectionAncestry(manifest.sections, formName) || [];
-    let parent = doc.documentElement;
-    for (const name of ancestry) {
-      const child = parent.querySelector(`:scope > ${name}`);
-      if (!child) return null;
-      parent = child;
-    }
-    return parent;
-  }
+  const report = (el, path) => envelope.unmatched.push({ xmlPath: joinPath(path, el.nodeName), value: el.textContent });
 
-  function readSections(sections) {
+  /** A leaf form nested under a wrapper section (e.g. FormN11/SchCR under
+   *  ReturnDataState) lives inside that wrapper's own element, so this descends
+   *  the manifest and the document together. */
+  function readSections(sections, parentEl, path) {
+    const unclaimed = new Set(parentEl.children);
     for (const section of sections) {
+      const elements = [...unclaimed].filter((el) => matchesXmlName(section, el));
+      if (elements.length === 0) continue;
       if (section.childForms?.length) {
-        readSections(section.childForms);
+        unclaimed.delete(elements[0]);
+        readSections(section.childForms, elements[0], joinPath(path, section.elementName));
         continue;
       }
-      const parentDomEl = resolveParentDomEl(section.elementName);
-      if (!parentDomEl) continue;
-      const elements = [...parentDomEl.querySelectorAll(`:scope > ${section.elementName}`)];
-      if (elements.length === 0) continue;
       const schemaElement = schemaParser.parseGlobalElement(section.elementName);
       if (!schemaElement) continue; // unresolvable section — nothing to read it into
+      if (!section.isRepeatable) elements.length = 1; // a second one has no form to go to: reported below
       const instanceIds = section.isRepeatable
         ? assignInstanceIds(elements, section.elementName, findInstanceIdAttribute(schemaElement), rememberedIds[section.elementName])
-        : elements.map(() => section.elementName);
+        : [section.elementName];
       elements.forEach((el, i) => {
+        unclaimed.delete(el);
         result.set(new FormInstanceKey(section.elementName, instanceIds[i]).toString(), extractFormState(el, schemaElement));
       });
     }
+    for (const el of unclaimed) report(el, path);
   }
-  readSections(manifest.sections);
+  readSections(manifest.sections, root, root.nodeName);
 
   return result;
 }
 
 /**
  * `xmlEl` is already the element that corresponds to `schemaElement` itself
- * (e.g. the matched <SampleEventLog documentId="EVT-001"> node) — there is no
- * extra querySelector step to "find" it, unlike every recursive call below.
+ * (e.g. the matched <SampleEventLog documentId="EVT-001"> node).
  */
 export function extractFormState(xmlEl, schemaElement) {
   const state = createEmptyFormState();
-  walkContainerBody(xmlEl, schemaElement, schemaElement.elementName, state);
+  readElement(xmlEl, schemaElement, schemaElement.elementName, state);
   return state;
 }
 
-/**
- * Reads schemaElement's own attributes off xmlEl, then walks its non-attribute
- * children. `currentPath` is schemaElement's OWN full path (not its parent's).
- */
-export function walkContainerBody(xmlEl, schemaElement, currentPath, state) {
-  for (const attr of schemaElement.children.filter(isAttribute)) {
-    const raw = xmlEl.getAttribute(attr.elementName);
-    if (raw !== null) {
-      state.fieldValues[joinPath(currentPath, attr.elementName).toLowerCase()] = parseValue(raw, attr);
-    }
+function reportUnmatched(state, xmlPath, value) {
+  state.unmatchedFields.push({ formName: xmlPath.split('.')[0], xmlPath, value });
+}
+
+/** Reads one DOM element as `schemaElement`: attributes, then its content.
+ *  `path` is schemaElement's OWN full path (not its parent's). Whatever no
+ *  declaration takes is reported, since saving would drop it. */
+function readElement(xmlEl, schemaElement, path, state) {
+  readAttributes(xmlEl, schemaElement, path, state);
+  const scope = { nodes: Array.from(xmlEl.children), declared: taggedChildren(schemaElement.children), claimed: new Set() };
+  if (!isMarkedNil(schemaElement, path, state)) readChildren(schemaElement, path, scope, state);
+  for (const node of scope.nodes) if (!scope.claimed.has(node)) reportUnmatched(state, joinPath(path, node.localName), node.textContent);
+  const text = Array.from(xmlEl.childNodes).filter((n) => n.nodeType === 3 || n.nodeType === 4).map((n) => n.data.trim()).filter(Boolean);
+  if (text.length > 0) reportUnmatched(state, path, text.join(' '));
+}
+
+function readAttributes(xmlEl, schemaElement, path, state) {
+  const unclaimed = Array.from(xmlEl.attributes).filter((a) => !isNamespaceDeclaration(a) && !(a.namespaceURI === XSI_NS && /schemaLocation$/i.test(a.localName)));
+  const store = (attr, value) => {
+    state.fieldValues[joinPath(path, attr.elementName).toLowerCase()] = value;
+  };
+  const declared = schemaElement.children.filter(isAttribute);
+  for (const attr of declared.filter((a) => !a.wildcard)) {
+    // The exact namespace if it is there, else any spelling of the same name.
+    const sameName = unclaimed.filter((a) => matchesXmlName(attr, a));
+    const found = sameName.find((a) => (a.namespaceURI ?? '') === (attr.namespace ?? '')) ?? sameName.find((a) => a.namespaceURI !== XSI_NS);
+    if (!found) continue;
+    unclaimed.splice(unclaimed.indexOf(found), 1);
+    store(attr, parseValue(found.value, attr));
   }
-
-  const knownChildNames = possibleDirectChildTagNames(schemaElement.children);
-  for (const domChild of xmlEl.children) {
-    if (!knownChildNames.has(domChild.localName.toLowerCase())) {
-      state.unmatchedFields.push({
-        formName: schemaElement.elementName,
-        xmlPath: joinPath(currentPath, domChild.localName),
-        value: domChild.textContent,
-      });
-    }
-  }
-
-  readChildren(xmlEl, schemaElement, currentPath, state);
+  const wildcard = declared.find((a) => a.wildcard);
+  const extra = wildcard ? unclaimed.filter((a) => wildcardAllows(wildcard.wildcard, a.namespaceURI)) : [];
+  if (extra.length > 0) store(wildcard, attributesXml(extra));
+  for (const a of unclaimed) if (!extra.includes(a)) reportUnmatched(state, joinPath(path, a.name), a.value);
 }
 
-function readChildren(xmlEl, schemaElement, path, state) {
-  for (const child of schemaElement.children) walkSchema(child, path, readVisitor, xmlEl, state);
+// ---------------------------------------------------------------------------
+// Content. A `scope` is the DOM elements one set of schema children is looked
+// up in: `nodes`, which of them have been `claimed`, and every name `declared`
+// in the same content model — a wildcard only takes what none of those wants.
+// ---------------------------------------------------------------------------
+
+function accepts(schemaElement, node, scope) {
+  if (!schemaElement.wildcard) return matchesXmlName(schemaElement, node);
+  return wildcardAllows(schemaElement.wildcard, node.namespaceURI) && !scope.declared.some((d) => matchesXmlName(d, node));
 }
 
-function childrenByTag(xmlEl, tagName) {
-  return xmlEl.querySelectorAll(`:scope > ${tagName}`);
+/** The unclaimed nodes any of `schemaElements` accepts. */
+function available(schemaElements, scope) {
+  return scope.nodes.filter((n) => !scope.claimed.has(n) && schemaElements.some((s) => accepts(s, n, scope)));
 }
 
-/**
- * `xmlEl` is the PARENT DOM element (schemaElement's tag, if any, is a *child*
- * of xmlEl). `path` is that parent's own full path — the prefix schemaElement's
- * name gets joined onto. This mirrors buildNodes' path contract exactly (§10),
- * and readVisitor mirrors xmlWriter's writeVisitor shape for shape.
- */
-export function walkElement(xmlEl, schemaElement, path, state) {
-  walkSchema(schemaElement, path, readVisitor, xmlEl, state);
+function readChildren(schemaElement, path, scope, state) {
+  for (const child of schemaElement.children) walkSchema(child, path, readVisitor, scope, state);
 }
 
-/** Visitor args: `(xmlEl, state)` — the element this node's tags are looked up in. */
+/** Visitor args: `(scope, state)`. Mirrors xmlWriter's writeVisitor shape for shape. */
 const readVisitor = {
-  radioGroup(radioGroup, choicePath, xmlEl, state) {
+  radioGroup(radioGroup, choicePath, scope, state) {
+    // The option that accounts for the most of what is there; on a tie, the first.
+    let best = null;
+    let bestCount = 0;
     for (const option of radioGroup.children) {
-      const firstRealChild = option.children.find((c) => !isAttribute(c));
-      if (firstRealChild && xmlEl.querySelector(`:scope > ${firstRealChild.elementName}`)) {
-        // The option's STATIC elementPath, like every radioSelections value —
-        // see parser.js resolveOption.
-        state.radioSelections[choicePath.toLowerCase()] = option.elementPath;
-        // Tagless, but its name is a path segment — mirrors writeChoice.
-        walkSchema(option, choicePath, readVisitor, xmlEl, state);
-        break;
-      }
+      const count = available(taggedChildren(option.children), scope).length;
+      if (count > bestCount) [best, bestCount] = [option, count];
     }
+    if (!best) return;
+    // The option's STATIC elementPath, like every radioSelections value —
+    // see parser.js resolveOption.
+    state.radioSelections[choicePath.toLowerCase()] = best.elementPath;
+    // Tagless, but its name is a path segment — mirrors writeChoice.
+    walkSchema(best, choicePath, readVisitor, scope, state);
   },
 
-  repeating(element, path, xmlEl, state) {
-    if (element.isGeneratedWrapper) return readRepeatingEntrySiblings(xmlEl, element, path, state);
-    // A REAL repeating element (e.g. HI's DependentInformation): each
-    // occurrence is its own tag directly under xmlEl.
-    const instances = childrenByTag(xmlEl, element.elementName);
-    state.repeatingInstanceCounts[path.toLowerCase()] = instances.length;
-    instances.forEach((inst, i) => walkContainerBody(inst, element, instancePath(path, i), state));
-  },
-
-  attribute() {}, // read by the parent's walkContainerBody
-
-  leaf(element, path, xmlEl, state) {
-    const childEl = xmlEl.querySelector(`:scope > ${element.elementName}`);
-    if (childEl) state.fieldValues[path.toLowerCase()] = parseValue(childEl.textContent, element);
-    // else: absent from XML — leave unset; completeness/coloring will flag it if required
-  },
-
-  container(element, path, xmlEl, state) {
-    if (isRepeatingContentContainer(element)) {
-      // The outer container's tag repeats once per entry; the Entry wrapper has none.
-      const entry = element.children.find((c) => !isAttribute(c));
-      const entryPath = joinPath(path, entry.elementName);
-      const instances = childrenByTag(xmlEl, element.elementName);
-      state.repeatingInstanceCounts[entryPath.toLowerCase()] = instances.length;
-      instances.forEach((inst, i) => readChildren(inst, entry, instancePath(entryPath, i), state));
+  repeating(element, path, scope, state) {
+    const key = path.toLowerCase();
+    if (element.isGeneratedWrapper) {
+      const tagged = taggedChildren(element.children);
+      // Adds to what is there: an old file's second container tag (see `container`).
+      let count = state.repeatingInstanceCounts[key] ?? 0;
+      for (const nodes of splitOccurrences(element, available(tagged, scope), scope)) {
+        readChildren(element, instancePath(path, count++), { ...scope, nodes }, state);
+      }
+      state.repeatingInstanceCounts[key] = count;
       return;
     }
+    // A REAL repeating element (e.g. HI's DependentInformation): each
+    // occurrence is its own tag.
+    const instances = available([element], scope);
+    state.repeatingInstanceCounts[key] = instances.length;
+    instances.forEach((node, i) => {
+      scope.claimed.add(node);
+      readElement(node, element, instancePath(path, i), state);
+    });
+  },
+
+  attribute() {}, // read by the parent's readAttributes
+
+  leaf(element, path, scope, state) {
+    const nodes = available([element], scope);
+    if (nodes.length === 0) return; // absent from XML — leave unset; completeness/coloring will flag it if required
+    const key = path.toLowerCase();
+    if (element.wildcard) {
+      for (const n of nodes) scope.claimed.add(n);
+      state.fieldValues[key] = nodes.map((n) => nodeXml(n)).join('\n');
+      return;
+    }
+    const node = nodes[0];
+    scope.claimed.add(node);
+    readAttributes(node, element, path, state);
+    if (element.kind === 'RawXml') state.fieldValues[key] = innerXml(node);
+    else {
+      if (!isMarkedNil(element, path, state)) state.fieldValues[key] = parseValue(node.textContent, element);
+      for (const inner of node.children) reportUnmatched(state, joinPath(path, inner.localName), inner.textContent);
+    }
+  },
+
+  container(element, path, scope, state) {
     // Non-repeating generated wrapper: no tag, so its children are looked up
-    // in xmlEl itself; the path still gains its name.
-    if (isTransparent(element)) return readChildren(xmlEl, element, path, state);
-    const childEl = xmlEl.querySelector(`:scope > ${element.elementName}`);
-    if (childEl) walkContainerBody(childEl, element, path, state);
+    // in the same scope; the path still gains its name.
+    if (isTransparent(element)) return readChildren(element, path, scope, state);
+    const nodes = available([element], scope);
+    // Files saved before Phase 14 have one tag per entry where the schema means
+    // one tag holding all of them; read together, they save as the latter.
+    if (!isRepeatingContentContainer(element)) nodes.length = Math.min(nodes.length, 1);
+    for (const node of nodes) {
+      scope.claimed.add(node);
+      readElement(node, element, path, state);
+    }
   },
 };
 
 /**
- * The counterpart, on the READ side, of xmlWriter.js's buildNodes fix for the
- * same shape: a repeating Entry wrapper (isRepeating + isGeneratedWrapper)
- * that's only ONE of several structural siblings under its parent, so
- * isRepeatingContentContainer's "parent's ONLY child" gate above doesn't
- * catch it (e.g. AuthenticationHeader.xsd's Submission: a maxOccurs="3"
- * sequence sitting next to a separate xs:choice). There's no repeated OUTER
- * tag to count here — the wrapper never emits a tag of its own, and neither
- * does its parent repeat — so each repetition's fields are direct siblings of
- * `xmlEl`'s other children, interleaved among them in document order.
+ * Where does one repetition of a tagless repeating node end and the next begin?
+ * Reads `nodes` the way the schema does: each occurrence takes, particle by
+ * particle, as much as it can, so `A B? A B?` splits correctly even though B —
+ * or the first field — may be missing.
  *
- * Instances are found by scanning xmlEl's direct children and starting a new
- * occurrence every time a tag reappears that could only be the entry's OWN
- * FIRST field — this assumes that field is always present once per
- * occurrence (true for every schema this idiom is currently used for; a
- * repeating group whose first particle is itself optional would need a
- * fuller content-model matcher than this to detect occurrence boundaries,
- * which nothing in the sample schema set currently exercises).
+ * @returns {Element[][]} one list per occurrence, together all of `nodes`
  */
-function readRepeatingEntrySiblings(xmlEl, entryWrapper, entryPath, state) {
-  const entryTagNames = possibleDirectChildTagNames(entryWrapper.children);
-  const startTagNames = possibleDirectChildTagNames([entryWrapper.children[0]]);
-
-  const groups = [];
-  let current = null;
-  for (const domChild of xmlEl.children) {
-    const tag = domChild.localName.toLowerCase(); // localName: `:scope > Name` lookups match a prefixed tag too
-    if (startTagNames.has(tag)) {
-      current = [];
-      groups.push(current);
-    }
-    if (current && entryTagNames.has(tag)) current.push(domChild);
-    else current = null; // a tag outside the entry's own shape ends the current run
+function splitOccurrences(entry, nodes, scope) {
+  const occurrences = [];
+  for (let start = 0; start < nodes.length; ) {
+    const end = endOfSequence(entry.children, nodes, start, scope);
+    if (end === start) break; // cannot happen: every node is one the entry accepts
+    occurrences.push(nodes.slice(start, end));
+    start = end;
   }
+  return occurrences;
+}
 
-  state.repeatingInstanceCounts[entryPath.toLowerCase()] = groups.length;
-  groups.forEach((groupEls, i) => {
-    // A scratch element scoped to just this one occurrence's own tags, so the
-    // `:scope > Tag` lookups walkElement/walkContainerBody do below see only
-    // THIS repetition's data — never a neighboring occurrence's, or the
-    // trailing sibling content that follows the whole repeating group.
-    const scratch = xmlEl.ownerDocument.createElementNS(xmlEl.namespaceURI, 'scratch');
-    for (const el of groupEls) scratch.appendChild(el.cloneNode(true));
-    readChildren(scratch, entryWrapper, instancePath(entryPath, i), state);
-  });
+function endOfSequence(particles, nodes, start, scope) {
+  return particles.reduce((at, particle) => endOfParticle(particle, nodes, at, scope), start);
+}
+
+function endOfParticle(particle, nodes, start, scope) {
+  if (isAttribute(particle)) return start;
+  const repeatWhileProgress = (step) => {
+    let at = start;
+    for (let next = step(at); next > at; next = step(at)) at = next;
+    return at;
+  };
+  if (particle.kind === 'RadioGroup') return Math.max(start, ...particle.children.map((o) => endOfSequence(o.children, nodes, start, scope)));
+  if (isTransparent(particle)) {
+    const once = (at) => endOfSequence(particle.children, nodes, at, scope);
+    return particle.isRepeating ? repeatWhileProgress(once) : once(start);
+  }
+  const one = (at) => (at < nodes.length && accepts(particle, nodes[at], scope) ? at + 1 : at);
+  return particle.isRepeating || particle.wildcard ? repeatWhileProgress(one) : one(start);
 }

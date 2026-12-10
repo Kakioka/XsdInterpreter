@@ -668,7 +668,7 @@ SchemaElement {
 ```
 
 **Inflation from sample XML:**
-The XML contains 2 `<PriorNameList>` elements.
+The XML contains one `<PriorNameList>` holding 2 entries, one after the other.
 `repeatingInstanceCounts["sampleentityform.priornamelist.priornamelistentry"] = 2` (keyed by the repeating node's runtime path, lowercased).
 The renderer inflates 2 instance rows before `restoreActiveForm()`.
 
@@ -688,15 +688,15 @@ The renderer inflates 2 instance rows before `restoreActiveForm()`.
   <FormerName>Acme Sample Industries</FormerName>
   <NameUsedUntil>2010-06-30</NameUsedUntil>
   <NameChangeReason>Rebranding to reflect expanded services.</NameChangeReason>
-</PriorNameList>
-<PriorNameList>
   <FormerName>Acme Widgets LLC</FormerName>
   <NameUsedUntil>1998-12-31</NameUsedUntil>
 </PriorNameList>
 ```
 
-**Note:** Each repeating instance is written as a separate `<PriorNameList>` element
-(the transparent `PriorNameListEntry` wrapper emits no tag). The `NameChangeReason`
+**Note:** It is the `xs:sequence` that repeats, so every entry's fields go inside the one
+`<PriorNameList>` (the transparent `PriorNameListEntry` wrapper emits no tag). The reader tells
+entries apart by the schema's field order. Files that repeat `<PriorNameList>` itself, as earlier
+versions wrote it, still load. The `NameChangeReason`
 on instance [1] is absent because it is optional and has no value.
 
 **Remove invariant:** When the user removes instance [0], the implementation must:

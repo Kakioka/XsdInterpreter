@@ -8,6 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { matchesQuery, walkForSearch, search, staticPathOf, highlightCandidatePaths } from '../js/core/searchService.js';
+import { SchemaParser } from '../js/core/parser.js';
 import { loadSamplePipeline } from './helpers/env.mjs';
 
 const { parser, manifest } = await loadSamplePipeline();
@@ -140,4 +141,10 @@ test("every ancestor in a result's fallback chain is a real schema node on the s
       }
     }
   }
+});
+
+test('a repeating field is one result, though its synthetic Entry shares the label', () => {
+  const xsd = '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="F"><xs:complexType><xs:sequence><xs:element name="Code" type="xs:string" maxOccurs="5"/></xs:sequence></xs:complexType></xs:element></xs:schema>';
+  const parser = new SchemaParser(new DOMParser().parseFromString(xsd, 'application/xml'), 'F');
+  assert.deepEqual(search('code', ['F'], parser).map((r) => r.elementPath), ['F.CodeEntry.Code']);
 });

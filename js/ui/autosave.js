@@ -75,6 +75,7 @@ function currentSnapshot() {
     packetName,
     instanceKeys: appState.instanceKeys,
     formStates: appState.formEngine.getAllFormStates(),
+    rootAttributes: appState.rootAttributes,
   });
 }
 

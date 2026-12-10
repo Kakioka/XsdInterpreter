@@ -365,6 +365,8 @@ export function fieldSizeCategory(element, overrides = {}) {
       return sizeFor(label, [[10, 'tiny'], [20, 'small'], [35, 'medium']], 'large');
     case 'DatePicker':
       return 'medium';
+    case 'RawXml':
+      return 'full';
     case 'Dropdown': {
       const longest = Math.max(label, ...element.enumerationValues.map((o) => o.label.length));
       return sizeFor(longest, [[5, 'tiny'], [12, 'small'], [25, 'medium'], [45, 'large']], 'full');

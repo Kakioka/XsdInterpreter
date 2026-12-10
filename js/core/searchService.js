@@ -35,7 +35,10 @@ export function walkForSearch(element, formName, query, options, results) {
     ? element.lineNumber !== '' && String(element.lineNumber) === String(query)
     : matchesQuery(text, query, options.caseSensitive);
 
-  if (match) {
+  // A repeating field's synthetic Entry carries the field's own label: one hit, not two.
+  const isRepeatOfField = element.isGeneratedWrapper && element.children.length === 1 && element.children[0].resolvedLabel === element.resolvedLabel;
+
+  if (match && !isRepeatOfField) {
     results.push({
       formName,
       elementPath: element.elementPath,

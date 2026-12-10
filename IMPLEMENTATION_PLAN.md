@@ -173,7 +173,8 @@ constructs were exercised as synthetic XSD/XML fixtures against the real parser/
 validator modules instead of guessed at from reading the source. See
 [`dev/PHASE9_DRYRUN_FINDINGS.md`](dev/PHASE9_DRYRUN_FINDINGS.md) for the write-up and
 [`dev/phase9-check.html`](dev/phase9-check.html) for the runnable evidence (open via a local
-server). Nothing was fixed — the right shape for several of these depends on how a real schema
+server). Nothing was fixed at the time (all of it has been since: Phases 10 and 14 of
+`dev/IMPLEMENTATION_ORDER.md`) — the right shape for several of these depends on how a real schema
 actually uses the construct, so this is a punch list backed by evidence, not a substitute for
 the real gated work below.
 

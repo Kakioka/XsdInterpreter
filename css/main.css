@@ -101,7 +101,8 @@ input:disabled,
 select:disabled,
 textarea:disabled,
 .field-wrapper input:disabled,
-.field-wrapper select:disabled {
+.field-wrapper select:disabled,
+.field-wrapper textarea:disabled {
   cursor: not-allowed;
   background: var(--disabled-background);
   color: var(--disabled-text);
@@ -511,7 +512,8 @@ fieldset.group-container legend {
 }
 
 .field-wrapper input,
-.field-wrapper select {
+.field-wrapper select,
+.field-wrapper textarea {
   /* flex-basis 320px (not flex:1's implicit 0%) so .field-control's own size
    * hugs the input instead of being computed from a 0-width hypothetical size
    * — flex-grow:0 here (and on .field-control above) is what stops the whole
@@ -533,7 +535,8 @@ fieldset.group-container legend {
 /* §16 Field-Level Validation: a format error on the input itself (distinct
  * from the color-border strip's overall completeness color — §22 invariant 4). */
 .field-wrapper input.invalid,
-.field-wrapper select.invalid {
+.field-wrapper select.invalid,
+.field-wrapper textarea.invalid {
   border-color: var(--validation-highlight-border);
   outline: none;
 }
@@ -555,12 +558,39 @@ fieldset.group-container legend {
  * gives each text/number/date input and select a width range; Full stretches
  * to the end of the row. Checkboxes keep their own size — their category only
  * affects how much room the field claims in wrap mode (below). */
-.field-wrapper[data-size="tiny"]   :is(input:not([type="checkbox"]), select) { flex: 1 1 150px; min-width: 80px;  max-width: 150px; }
-.field-wrapper[data-size="small"]  :is(input:not([type="checkbox"]), select) { flex: 1 1 240px; min-width: 140px; max-width: 240px; }
-.field-wrapper[data-size="medium"] :is(input:not([type="checkbox"]), select) { flex: 1 1 400px; min-width: 250px; max-width: 400px; }
-.field-wrapper[data-size="large"]  :is(input:not([type="checkbox"]), select) { flex: 1 1 600px; min-width: 400px; max-width: 600px; }
-.field-wrapper[data-size="full"]   :is(input:not([type="checkbox"]), select) { flex: 1 1 auto; max-width: none; }
+.field-wrapper[data-size="tiny"]   :is(input:not([type="checkbox"]), select, textarea) { flex: 1 1 150px; min-width: 80px;  max-width: 150px; }
+.field-wrapper[data-size="small"]  :is(input:not([type="checkbox"]), select, textarea) { flex: 1 1 240px; min-width: 140px; max-width: 240px; }
+.field-wrapper[data-size="medium"] :is(input:not([type="checkbox"]), select, textarea) { flex: 1 1 400px; min-width: 250px; max-width: 400px; }
+.field-wrapper[data-size="large"]  :is(input:not([type="checkbox"]), select, textarea) { flex: 1 1 600px; min-width: 400px; max-width: 600px; }
+.field-wrapper[data-size="full"]   :is(input:not([type="checkbox"]), select, textarea) { flex: 1 1 auto; max-width: none; }
 .field-wrapper[data-size="full"] .field-control { flex: 1 1 auto; }
+
+/* §4 "Fields that hold XML". */
+.field-wrapper textarea {
+  font-family: ui-monospace, Consolas, monospace;
+  field-sizing: content; /* where supported; elsewhere two rows and a resize handle */
+  min-height: 3.2em;
+  max-height: 20em;
+  resize: vertical;
+}
+
+/* §7: a field's own XML attributes, and its "No value (nil)" box. */
+.field-attributes,
+.field-with-attributes > .nil-field {
+  margin-left: 24px;
+}
+
+.field-attributes > summary {
+  color: var(--secondary-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* Marked as having no value: what is entered beside it is not saved. */
+.field-with-attributes:has(> .nil-field input:checked) > .field-wrapper:first-child,
+fieldset.group-container:has(> .nil-field input:checked) > *:not(legend, .nil-field) {
+  opacity: 0.5;
+}
 
 .color-border {
   width: 3px;
@@ -865,7 +895,8 @@ body.layout-wrap .branch-content > *:not(.field-wrapper) {
 
 .validation-kind-completeness,
 .validation-kind-occurrence,
-.validation-kind-choice {
+.validation-kind-choice,
+.validation-kind-identity {
   background: var(--coloring-incomplete);
 }
 
@@ -1460,10 +1491,14 @@ dialog::backdrop {
 }
 
 #schema-settings-field-sizes {
+  min-height: 7em;
+}
+
+#schema-settings-field-sizes,
+#schema-settings-location {
   display: block;
   box-sizing: border-box;
   width: 100%;
-  min-height: 7em;
   margin-top: 6px;
   padding: 4px 6px;
   font-family: monospace;

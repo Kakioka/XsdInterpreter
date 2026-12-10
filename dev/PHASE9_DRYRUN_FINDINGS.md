@@ -9,15 +9,13 @@ one extra construct found along the way, as synthetic XSD/XML fixtures run throu
 every finding below is demonstrated empirically (open the harness via a local server and read
 the pass/fail rows), not just inferred from reading the source.
 
-**Status (Phase 10 of `dev/IMPLEMENTATION_ORDER.md`):** #0, #4 and #11 are fixed, and #12–#14
-were added and fixed — found by validating this app's output for the real schema set in
-`sample-schemas/SampleSchema/` with libxml2 (a scratch spike; the validator was not adopted, see
-the Phase 10 notes there). The summary table below is current. The other nine findings stand,
-deferred on purpose: **none of them is used by any element in the real schema set**, so each
-waits for a schema that needs it, when the right shape can be read off real usage.
-
-Open `dev/phase9-check.html` via a local server (Live Server or equivalent) to run the harness
-live and see each finding's evidence.
+**Status: every finding is fixed.** #0 and #11 early on, #4 and #12–#14 in Phase 10 (found by
+validating this app's output for the real schema set with libxml2), and the other nine in Phase 14
+of `dev/IMPLEMENTATION_ORDER.md`. The finding texts below describe the behavior *before* the fix;
+`web-implementation-spec.md` describes it now, and its §16 "Scope caveat" lists what is still not
+checked. **None of the nine is used by any element in the real schema set**, so they have been
+tested only on schemas written for the purpose: `test/xsdNamesAndContent.test.mjs`, and
+`dev/phase9-check.html` in the browser.
 
 ---
 
@@ -216,23 +214,21 @@ restructuring that fixture and its walkthrough entries.
 | # | Construct | §25 ref | Confirmed behavior | Severity if present in real schema |
 |---|---|---|---|---|
 | 0 | Directly-repeating element (no seq wrapper) | — (found here) | **Fixed** | — |
-| 1 | `attributeFormDefault="qualified"` | bullet 1 | Attributes silently unread/unwritten | High |
-| 2 | `xsi:schemaLocation` on output | bullet 1 | Never emitted | Low–Medium (verify need) |
-| 3 | Multi-namespace packet | bullet 1 | Second namespace discarded; output mis-namespaced | High |
+| 1 | `attributeFormDefault="qualified"` | bullet 1 | **Fixed** (Phase 14, spec §3) | — |
+| 2 | `xsi:schemaLocation` on output | bullet 1 | **Fixed** (Phase 14, §10): kept from the loaded file, or a per-schema setting | — |
+| 3 | Multi-namespace packet | bullet 1 | **Fixed** (Phase 14, §3) | — |
 | 4 | `xs:union` / `xs:list` | bullet 2 | **Fixed** (Phase 10); open-union / list items unvalidated | Low |
-| 5 | `xs:key`/`xs:unique`/`xs:keyref` | bullet 2 | Ignored; duplicates pass validation | Medium |
-| 6 | `substitutionGroup` | bullet 2 | Member tags flagged as false-positive "unmatched" | Medium–High |
-| 7 | `xs:any`/`xs:anyAttribute` | bullet 2 | Wildcard content flagged as false-positive "unmatched" | Medium–High |
-| 8 | Mixed content | bullet 2 | Interspersed text permanently lost, even round-trip | Medium |
-| 9 | `xsi:nil` | bullet 2 | Indistinguishable from empty; never preserved | Low–Medium |
-| 10 | `xs:redefine` | bullet 2 | Redefined file never merged; type silently unresolved | High (if used) |
+| 5 | `xs:key`/`xs:unique`/`xs:keyref` | bullet 2 | **Fixed** (Phase 14, §16) | — |
+| 6 | `substitutionGroup` | bullet 2 | **Fixed** (Phase 14, §4) | — |
+| 7 | `xs:any`/`xs:anyAttribute` | bullet 2 | **Fixed** (Phase 14, §4): edited as XML; content checked for namespace only | Low |
+| 8 | Mixed content | bullet 2 | **Fixed** (Phase 14, §4): edited as XML. In a mixed type that nests whole sections, stray text is reported, not kept | Low |
+| 9 | `xsi:nil` | bullet 2 | **Fixed** (Phase 14, §4) | — |
+| 10 | `xs:redefine` | bullet 2 | **Fixed** (Phase 14, §3) | — |
 | 11 | `xs:complexContent`/`xs:extension` | bullet 2 | **Fixed** | — |
 | 12 | `fixed` on form fields | — (Phase 10) | **Fixed** | — |
 | 13 | Untouched optional section written as empty skeleton | — (Phase 10) | **Fixed** | — |
 | 14 | Element typed by a bare `xs:choice` written without its tag | — (Phase 10) | **Fixed** | — |
 
-Of the open rows, none is used by any element in `sample-schemas/SampleSchema/` (checked by
-grep in Phase 10; its one `xs:union` and one `xs:list` type were never referenced either). The
-filled N-11 and N-15 packets the test-data filler produces, with either the first or the last
-option of every choice picked, all pass libxml2 validation. This is the concrete evidence to work from the moment a
-real schema is available, replacing guesswork with "here's exactly what breaks and why."
+The filled N-11 and N-15 packets the test-data filler produces pass validation: libxml2 in
+Phase 10, with either the first or the last option of every choice picked, and .NET's XSD
+validator in Phase 14.
