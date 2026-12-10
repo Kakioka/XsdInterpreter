@@ -40,6 +40,7 @@ import * as schemaSettingsUi from './schemaSettings.js';
 import * as autosaveUi from './autosave.js';
 import * as schemaDiffUi from './schemaDiff.js';
 import * as deepLinkUi from './deepLink.js';
+import * as formHistoryUi from './formHistory.js';
 import { restoreCollapsed } from './collapse.js';
 import { installErrorBoundary } from './errorBoundary.js';
 import { computeSchemaKey, migrateLegacyCounts, addRecentSchema, listRecentSchemas, deleteRecentSchema, deleteAllRecentSchemas } from '../core/autosaveStore.js';
@@ -348,7 +349,7 @@ function buildInitialInstanceKeys(manifest) {
 // ---------------------------------------------------------------------------
 
 /**
- * @param {FormInstanceKey} instanceKey
+ * @param {FormInstanceKey|null} instanceKey — null when no form is left to show
  * @param {(formEngine: FormEngine) => void} [mutateState] — undoService's ONLY
  *   hook into the render pipeline (§14): called right after `instanceKey`
  *   becomes FormEngine's active form (so getRepeatingInstanceCount/
@@ -359,11 +360,23 @@ function buildInitialInstanceKeys(manifest) {
  *   switch "for free" (see undoService.js's file-level comment).
  */
 function switchToForm(instanceKey, mutateState) {
+  const host = document.getElementById('form-content-host');
+  // Commit a field still being typed in while its form is the active one. Left
+  // to the DOM teardown below, its blur would record the edit against the NEW form.
+  if (host.contains(document.activeElement)) document.activeElement.blur();
+
   // captureRadioSelectionsIntoFormEngine() from the spec's flow is a no-op here:
   // radio selections are written to formEngine immediately on `change` (see
   // formRenderer's buildRadioGroup), unlike field values, which is why
   // FormEngine.setActiveForm below only needs to flush field values, not radios.
   appState.formEngine.setActiveForm(instanceKey);
+  if (!instanceKey) {
+    appState.currentInstanceKey = null;
+    host.innerHTML = '';
+    validationUi.closeValidationPanel();
+    refreshSaveStatus();
+    return;
+  }
   if (mutateState) mutateState(appState.formEngine);
 
   const schemaElement = appState.schemaParser.parseGlobalElement(instanceKey.formName);
@@ -376,7 +389,6 @@ function switchToForm(instanceKey, mutateState) {
   formRenderer.inflateRepeatingSections(formEl, appState.formEngine);
   restoreCollapsed(formEl, instanceKey); // backlog D.5
 
-  const host = document.getElementById('form-content-host');
   host.innerHTML = '';
   host.appendChild(formEl);
 
@@ -398,6 +410,7 @@ function switchToForm(instanceKey, mutateState) {
   // wires its document-level listeners once), and the context menu resolves
   // its target container fresh from each contextmenu event.
 
+  if (!appState.undoService.isReplaying) formHistoryUi.recordVisit(appState.currentInstanceKey, instanceKey);
   appState.currentInstanceKey = instanceKey;
   sidebar.updateNavTreeActiveState(document.getElementById('nav-tree'), instanceKey);
   refreshSaveStatus();
@@ -472,15 +485,7 @@ function removeFormInstance(instanceKey) {
   // Switch away BEFORE purging: setActiveForm's flush would otherwise silently
   // recreate the FormState we're about to delete (same ordering fix as
   // FormRemoveAction.redo() in undoService.js).
-  if (wasActive) {
-    if (postRemovalActiveKey) {
-      switchToForm(postRemovalActiveKey);
-    } else {
-      appState.currentInstanceKey = null;
-      document.getElementById('form-content-host').innerHTML = '';
-      refreshSaveStatus();
-    }
-  }
+  if (wasActive) switchToForm(postRemovalActiveKey);
   appState.formEngine.purgeFormState(instanceKey);
 
   appState.undoService.recordAction(
@@ -1023,7 +1028,7 @@ function init() {
   // swap / add / remove already call coloringUi directly from formRenderer.js).
   appState.formEngine.addEventListener('controlValueChanged', () => coloringUi.scheduleColorRecompute());
 
-  undoUi.wireUndo(appState.undoService, { appState, switchToForm, rebuildNavTree });
+  undoUi.wireUndo(appState.undoService, { appState, switchToForm, rebuildNavTree }, withBusyOverlay);
   validationUi.wireValidation({ appState, switchToForm });
   searchUi.wireSearch({ appState, switchToForm });
   contextMenuUi.wireContextMenu({ appState, fillActiveForm, clearActiveFormSection });
@@ -1031,6 +1036,7 @@ function init() {
   packagingUi.wirePackaging({ appState, buildPacketXml: buildCurrentPacketXml, withBusyOverlay, onPacketWritten: rememberWrittenDocument });
   schemaSettingsUi.wireSchemaSettings({ appState });
   deepLinkUi.wireDeepLinks({ appState });
+  formHistoryUi.wireFormHistory({ appState, switchToForm });
   schemaDiffUi.wireSchemaDiff({
     appState,
     withBusyOverlay,

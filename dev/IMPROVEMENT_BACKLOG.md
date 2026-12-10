@@ -101,7 +101,7 @@ ignore `message`.
 > **Done** in Phase 4 of `dev/IMPLEMENTATION_ORDER.md`: the cap is `DEFAULT_UNDO_LIMIT` (500,
 > overridable per `UndoService`), kept finite because `FillTestData`/`ClearAll` each carry a
 > whole-form snapshot. The undo/redo tooltips show stack depth and say when the oldest entries
-> have been dropped. An undo-history list was not built.
+> have been dropped. The undo-history list followed in Phase 13: toolbar History… (spec §14).
 
 Matches WPF. On a form with hundreds of fields, 50 entries is a few minutes of work, and there's
 no indication when the oldest entry falls off or any way to see what's on the stack.
@@ -400,6 +400,40 @@ unlocks nearly for free.
 
 ---
 
+## E. From the web-native revisit (Phase 13)
+
+The revisit note below, carried out on 2026-12-09 once Phases 0–12 were done. Its candidates:
+
+### E.1 Browser Back/Forward between forms — **DONE**
+
+"URL-addressable state beyond deep links". Back used to leave the app; now it returns to the
+previous form — `js/ui/formHistory.js`, spec §24. The URL itself is deliberately unchanged: form
+names there would land in the browser's stored history whatever "Store my data" says.
+
+### E.2 Service-worker updates — **DONE**
+
+Network-first was meant to make every online load current, but `fetch()` goes through the HTTP
+cache and GitHub Pages sends `max-age=600`: reproduced in Edge, a reload after a deploy ran the old
+module. `sw.js` now revalidates every request. No version number or "update available" prompt: a
+reload is always current, and a tab left open keeps the complete set of modules it started with.
+
+### E.3 Progressive rendering — **measured, not done**
+
+The largest form of the N-11 packet (150 controls) takes ~20 ms to parse, render and lay out.
+Revisit if a form takes over ~200 ms.
+
+### E.4 React instead of the vanilla renderer — **no**
+
+Rebuilding a whole form costs ~20 ms, so there is no update cost for a virtual DOM to save, and
+it would bring the dependency and build step this project excludes. Phase 7 already removed the
+maintenance argument (one shape dispatch).
+
+### E.5 WASM validation (C.2) — **unchanged**
+
+Still the user's Phase 10 decision: not adopted.
+
+---
+
 ## Suggested ordering
 
 | When | Items | Why then |
@@ -417,7 +451,7 @@ this list costs time, but those two are about not losing a user's work.
 
 ---
 
-## Revisit note (2026-11-20)
+## Revisit note (2026-11-20) — **DONE**, see section E
 
 Once parity (`dev/PARITY_GAP_ANALYSIS.md` Tiers 1–3) is substantially closed, re-examine this
 backlog with fresh eyes specifically for web-platform tools and practices that have no WPF

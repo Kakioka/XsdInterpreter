@@ -89,11 +89,14 @@ export class FormEngine extends EventTarget {
    * setValue calls) is what catches an in-progress edit that hasn't reached a
    * commit event (e.g. a text field mid-edit, not yet blurred) when the user
    * switches forms out from under it.
+   *
+   * `null`: no form is open (the last one was removed).
    */
   setActiveForm(instanceKey) {
     this.flushRegisteredControls();
     this.registeredControls.clear();
     this.activeInstanceKey = instanceKey;
+    if (!instanceKey) return;
     const key = keyOf(instanceKey);
     if (!this.storedStates.has(key)) this.storedStates.set(key, createEmptyFormState());
   }

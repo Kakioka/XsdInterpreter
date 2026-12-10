@@ -220,6 +220,12 @@ function getLineNumber(el) {
   return lineNumberEl ? (lineNumberEl.textContent || '').trim() : '';
 }
 
+/** What a choice option is called on screen: a branch that is one bare field
+ *  reads better as THAT field than as the synthetic "…Option1" wrapper. */
+export function optionLabel(option) {
+  return option.children.length === 1 ? option.children[0].resolvedLabel : option.resolvedLabel;
+}
+
 /** §4 "Labels": the WPF FallbackLabelResolver's rules. Words break at
  *  lower→Upper ("firstName"), before the last capital of an acronym
  *  ("IRSForm"), and between letters and digits ("Line1"); each word is

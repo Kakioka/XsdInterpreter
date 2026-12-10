@@ -15,6 +15,7 @@ import { FormEngine, FormInstanceKey, createEmptyFormState } from '../js/core/fo
 import {
   UndoService,
   DEFAULT_UNDO_LIMIT,
+  describeAction,
   FieldValueChangeAction,
   RadioBranchSwapAction,
   RepeatingInstanceAddAction,
@@ -386,6 +387,76 @@ test('FormRemoveAction: undo re-inserts at the original position with the snapsh
   assert.ok(!ctx.appState.instanceKeys.some((k) => k.equals(removed)));
   assert.equal(ctx.formEngine.getFormState(removed), undefined);
   assert.ok(ctx.appState.currentInstanceKey.equals(third));
+});
+
+test('undoing the only form, or redoing the removal of the one on screen, leaves no orphan state', () => {
+  const ctx = makeCtx();
+  ctx.appState.manifest = ABC_MANIFEST;
+  const only = new FormInstanceKey('Log', 'Log-1');
+  // A live control, as on screen: whatever is still registered is flushed by the next switch.
+  const showWithControl = (key) => {
+    ctx.switchToForm(key);
+    ctx.formEngine.registerControl('Log.Title', { elementPath: 'Log.Title', getValue: () => 'typed', setValue() {} });
+  };
+  const a = new FormInstanceKey('A');
+
+  ctx.appState.instanceKeys = [only];
+  showWithControl(only);
+  new FormAddAction({ instanceKey: only, priorInstanceKey: null, insertPosition: 0, oldDirty: false, newDirty: true }).undo(ctx);
+  assert.equal(ctx.appState.currentInstanceKey, null);
+  ctx.switchToForm(a);
+  assert.equal(ctx.formEngine.getFormState(only), undefined, 'a deleted form must not come back');
+
+  // Removed while A was showing; undone, opened, then redone.
+  ctx.appState.instanceKeys = [a];
+  const remove = new FormRemoveAction({ instanceKey: only, stateSnapshot: createEmptyFormState(), originalPosition: 0, wasActive: false, postRemovalActiveKey: null, oldDirty: false, newDirty: true });
+  remove.undo(ctx);
+  showWithControl(only);
+  remove.redo(ctx);
+  assert.ok(ctx.appState.currentInstanceKey.equals(a), 'the removed form is no longer the one showing');
+  ctx.switchToForm(a);
+  assert.equal(ctx.formEngine.getFormState(only), undefined);
+});
+
+test('history lists every step in order, and goTo moves to any of them (backlog A.4)', () => {
+  const service = new UndoService();
+  const ctx = makeCtx();
+  const key = new FormInstanceKey('F');
+  ctx.switchToForm(key);
+  for (const [oldValue, newValue] of [['', 'a'], ['a', 'b'], ['b', 'c']]) {
+    ctx.formEngine.setValueSilently('F.A', newValue);
+    service.recordAction(new FieldValueChangeAction({ instanceKey: key, path: 'F.A', oldValue, newValue, oldDirty: false, newDirty: true }));
+  }
+  const values = () => service.history.map((s) => s.newValue);
+
+  service.goTo(ctx, 1);
+  assert.equal(ctx.formEngine.getValue('F.A'), 'a');
+  assert.deepEqual([service.undoCount, service.redoCount], [1, 2]);
+  assert.deepEqual(values(), ['a', 'b', 'c'], 'undone steps keep their place in the list');
+
+  service.goTo(ctx, 3);
+  assert.equal(ctx.formEngine.getValue('F.A'), 'c');
+  service.goTo(ctx, 0);
+  assert.equal(ctx.formEngine.getValue('F.A'), '');
+  service.goTo(ctx, 99); // clamped rather than looping forever
+  assert.equal(service.undoCount, 3);
+});
+
+test('describeAction says what a step did, in the words on screen', () => {
+  const f = new FormInstanceKey('Header');
+  const log = new FormInstanceKey('Log', 'EVT-1');
+  const value = (oldValue, newValue) => describeAction(new FieldValueChangeAction({ instanceKey: f, path: 'Header.List.ListEntry[0].FormerName', oldValue, newValue }));
+  assert.equal(value('', 'Ann'), 'Header: Former Name: blank → "Ann"');
+  assert.ok(describeAction(new FieldValueChangeAction({ instanceKey: f, path: 'Header.PacketId', oldValue: '', newValue: 'x' })).includes('Packet Id:'));
+  assert.equal(value(false, true), 'Header: Former Name: unchecked → checked');
+  assert.ok(value('', 'x'.repeat(500)).length < 100);
+
+  const swap = (newBranch) => new RadioBranchSwapAction({ instanceKey: f, radioGroupPath: 'Header.PayChoice', oldBranch: null, newBranch });
+  assert.equal(describeAction(swap('Header.PayChoice.PayOption2'), () => 'Check'), 'Header: Pay Choice: chose Check');
+  assert.equal(describeAction(swap(null)), 'Header: Pay Choice: selection cleared');
+  assert.equal(describeAction(new RepeatingInstanceAddAction({ instanceKey: log, elementPathBase: 'Log.NoteEntry', addedIndex: 1 })), 'Log (EVT-1): Added Note Entry 2');
+  assert.equal(describeAction(new ContainerClearAction({ instanceKey: f, containerPath: 'Header.MailAddress' })), 'Header: Cleared Mail Address');
+  assert.equal(describeAction(new FormRemoveAction({ instanceKey: log })), 'Removed form Log (EVT-1)');
 });
 
 test('every action stores only serializable data — no live DOM references (§22 invariant 14)', () => {

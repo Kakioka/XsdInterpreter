@@ -38,7 +38,8 @@ js/
     coloring.js         — Applies R/G/Y borders to DOM controls
     search.js           — Search panel UI
     validation.js       — Validation entry point + panel UI
-    undo.js             — Undo/redo UI wiring
+    undo.js             — Undo/redo UI wiring, undo history list
+    formHistory.js      — Browser Back/Forward between visited forms
     contextMenu.js      — Container right-click fill/clear
     theme.js            — Theme loading and CSS variable application
     dialogs.js          — Message / confirm dialogs, BOM cleanup, unmatched fields
@@ -1501,6 +1502,7 @@ to keep in sync, so renumbering happens by construction.
   <div class="toolbar-group">
     <button id="undo-btn" disabled>↶ Undo</button>
     <button id="redo-btn" disabled>↷ Redo</button>
+    <button id="undo-history-btn" disabled>History…</button>
   </div>
   <div class="toolbar-separator"></div>
   <div class="toolbar-group">
@@ -1668,6 +1670,10 @@ class UndoService {
 All recording sites MUST check `undoService.isReplaying` and skip recording when true. This prevents replay actions from being recorded onto the undo stack.
 
 Stack is cleared on: schema load, root switch, XML load. Form add/remove are undoable and do NOT clear the stack.
+
+### Undo history list
+
+Toolbar **History…** lists every step, newest first, undone ones included and the current point marked. Each line names the form and what changed (`describeAction`: `SampleHeader: Packet Id: blank → "abc"`). Picking one goes to the state just after it; **Start** is before the first (**Before the oldest step kept** once the cap has dropped some). `UndoService.goTo(ctx, position)` gets there by ordinary single undos or redos, so a jump and the same number of Ctrl+Z presses give the same state.
 
 ---
 
@@ -2083,6 +2089,8 @@ root's key (snapshots are keyed per root element), so switching back offers it f
 
 ```
 switchToForm(instanceKey):
+0. blur the focused field, if it is in the form — its edit commits, and is recorded
+   for undo, while its own form is still the active one
 1. captureRadioSelectionsIntoFormEngine()
 2. formEngine.setActiveForm(instanceKey)
 3. schemaElement = parser.parseGlobalElement(instanceKey.formName)
@@ -2100,6 +2108,8 @@ switchToForm(instanceKey):
 15. updateNavTreeActiveState(instanceKey)
 16. closeValidationPanel()
 ```
+
+`switchToForm(null)` shows no form: the last one was removed, or its adding undone. The form must be let go of (no registered controls, no active key) before its state is purged, or the next switch's flush brings the state back.
 
 ### Radio Selection (Fixed-Point Loop)
 
@@ -2262,6 +2272,7 @@ js/
     search.js
     validation.js
     undo.js
+    formHistory.js
     contextMenu.js
     theme.js
     dialogs.js
@@ -2287,7 +2298,8 @@ All JS files use ES modules (`<script type="module">`). No transpiler or bundler
 - **localStorage**: Use for settings persistence. No server, no cookies needed.
 - **Drag-and-drop folder**: As an alternative to `showDirectoryPicker`, dropping a folder (or loose `.xsd` files) anywhere on the page loads it. `DataTransferItem.webkitGetAsEntry()` reads it recursively; where `getAsFileSystemHandle()` exists the dropped folder's handle is read instead, so it can join the recent list. One dropped folder gives paths relative to it, as the picker does. A drop while a dialog is open is ignored, never handed to the browser (which would replace the page).
 - **Saving in place**: where `showSaveFilePicker` exists, Save XML writes to the file the XML was loaded from or last saved to, asking for a file only the first time; File → Save XML As… always asks. If the write fails the XML is downloaded instead and the user is told. Elsewhere every save is a download.
-- **Offline**: `sw.js` (network first, cache fallback) and `manifest.webmanifest` make the app installable and usable offline after one online visit.
+- **Offline**: `sw.js` (network first, cache fallback) and `manifest.webmanifest` make the app installable and usable offline after one online visit. Every fetch uses `cache: 'no-cache'`: the host's `max-age` would otherwise mix old and new modules just after a deploy.
+- **Back/Forward**: each move from one form to another adds a session-history entry, so the browser's Back and Forward return to the forms visited (`js/ui/formHistory.js`). Loads and undo/redo add none. An entry holds only a number resolved in memory — the URL doesn't change, so no form name reaches the browser's stored history and a deep link stays in place for the next load. Back to a form since removed says so in the status line; entries from before a page reload are ignored.
 - **Deep links**: `#form=<formName>&n=<k>&field=<runtime path>` goes to a field — right-click a field or section → Copy Link. `n` is the instance's 1-based position among that form's instances (omitted for the first). Applied after every schema or XML load and on `hashchange`; the link carries no data, so the recipient loads the same packet.
 - **ZIP creation**: JSZip (MIT license) is the recommended library. It is the only external dependency. Alternatively, use the native `CompressionStream` API (Chrome 80+, Firefox 113+) with manual ZIP format construction — feasible but complex.
 

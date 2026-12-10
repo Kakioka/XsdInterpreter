@@ -5,6 +5,11 @@
 // the last copy fetched is served. Every successful same-origin GET refreshes
 // the cache, so a file added later is picked up once it has been loaded online.
 //
+// "Network" means the server, not the browser's HTTP cache: GitHub Pages lets
+// files be reused for ten minutes, which right after a deploy would mix old
+// modules with new ones. `no-cache` asks the server each time; an unchanged
+// file costs a 304.
+//
 // APP_SHELL is precached at install so the app works offline after the first
 // visit, before every module has been fetched through this worker.
 // test/serviceWorker.test.mjs checks it lists every shipped file, and only those.
@@ -47,6 +52,7 @@ const APP_SHELL = [
   'js/ui/collapse.js',
   'js/ui/dialogs.js',
   'js/ui/errorBoundary.js',
+  'js/ui/formHistory.js',
   'js/ui/formRenderer.js',
   'js/ui/modal.js',
   'js/ui/packaging.js',
@@ -66,7 +72,7 @@ const APP_SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(APP_SHELL.map((url) => new Request(url, { cache: 'no-cache' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -77,7 +83,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
   event.respondWith(
-    fetch(request)
+    fetch(request, { cache: 'no-cache' })
       .then((response) => {
         if (response.ok) {
           const copy = response.clone();

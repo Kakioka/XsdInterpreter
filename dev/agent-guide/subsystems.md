@@ -7,7 +7,8 @@ Moved from CLAUDE.md. Open before touching any of these areas; CLAUDE.md keeps t
 The sequence is load-bearing and non-obvious:
 
 ```
-setActiveForm (persists prior values, then clears registration)
+blur the focused field        (its edit must be recorded against the form being left)
+  → setActiveForm             (persists prior values, then clears registration)
   → mutateState hook          ← undo/redo's ONLY entry point into the pipeline
   → parseGlobalElement → renderForm
   → inflateRepeatingSections  (rewrites paths with [i])

@@ -21,7 +21,8 @@
 //   {
 //     appState,                                   // the live, mutable app state object
 //     switchToForm(instanceKey, mutateFormEngine), // app.js's own function; mutateFormEngine
-//                                                   // is called as mutateFormEngine(appState.formEngine)
+//                                                   // is called as mutateFormEngine(appState.formEngine);
+//                                                   // a null instanceKey shows no form (none is left)
 //     rebuildNavTree(),                            // re-renders the sidebar from appState.instanceKeys
 //   }
 //
@@ -29,7 +30,7 @@
 // insertInstanceKey, reading appState.manifest, so appState.instanceKeys stays
 // in manifest order across undo/redo (parity 3.2).
 
-import { insertInstanceKey, instancePath } from './parser.js';
+import { humanizeLabel, insertInstanceKey, instancePath, lastPathSegment } from './parser.js';
 
 /** Replaces the whole form's state with a copy of `snapshot` (FillTestData
  *  undo/redo, ClearAll undo). Counts included — see app.js clearActiveForm. */
@@ -144,6 +145,18 @@ export class UndoService extends EventTarget {
     }
   }
 
+  /** Every step, oldest first: the first `undoCount` are applied, the rest undone. */
+  get history() {
+    return [...this._undoStack, ...this._redoStack.toReversed()];
+  }
+
+  /** Undoes or redoes one step at a time until `position` steps are applied. */
+  goTo(ctx, position) {
+    const target = Math.min(Math.max(position, 0), this.undoCount + this.redoCount);
+    while (this.undoCount > target) this.undo(ctx);
+    while (this.undoCount < target) this.redo(ctx);
+  }
+
   /** §22 invariant 23: schema load, root switch, XML load. Form add/remove
    *  are undoable and must NOT call this. */
   clearHistory() {
@@ -155,6 +168,47 @@ export class UndoService extends EventTarget {
 
   _notifyChanged() {
     this.dispatchEvent(new CustomEvent('changed'));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Undo history labels (backlog A.4)
+// ---------------------------------------------------------------------------
+
+/** "PriorNameListEntry[1]" → "Prior Name List Entry 2" */
+function pathLabel(path) {
+  const [, name, index] = lastPathSegment(path).match(/^(.*?)(?:\[(\d+)\])?$/);
+  return humanizeLabel(name) + (index === undefined ? '' : ` ${Number(index) + 1}`);
+}
+
+function valueLabel(value) {
+  if (value === true) return 'checked';
+  if (value === false) return 'unchecked';
+  if (value == null || value === '') return 'blank';
+  const text = String(value);
+  return `"${text.length > 40 ? `${text.slice(0, 39)}…` : text}"`;
+}
+
+/**
+ * One line saying what a step did, for the undo history list.
+ * @param {(action: RadioBranchSwapAction) => string} [branchLabel] names the option
+ *   picked; only the schema knows what a synthetic "…Option2" is called on screen
+ */
+export function describeAction(action, branchLabel = (a) => pathLabel(a.newBranch)) {
+  const { formName, instanceId } = action.instanceKey;
+  const form = instanceId === formName ? formName : `${formName} (${instanceId})`;
+  switch (action.type) {
+    case 'FieldValueChange': return `${form}: ${pathLabel(action.path)}: ${valueLabel(action.oldValue)} → ${valueLabel(action.newValue)}`;
+    case 'RadioBranchSwap': return `${form}: ${pathLabel(action.radioGroupPath)}: ${action.newBranch ? `chose ${branchLabel(action)}` : 'selection cleared'}`;
+    case 'RepeatingInstanceAdd': return `${form}: Added ${pathLabel(instancePath(action.elementPathBase, action.addedIndex))}`;
+    case 'RepeatingInstanceRemove': return `${form}: Removed ${pathLabel(instancePath(action.elementPathBase, action.removedIndex))}`;
+    case 'FillTestData': return `${form}: Filled test data`;
+    case 'ClearAll': return `${form}: Cleared the form`;
+    case 'ContainerFill': return `${form}: Filled ${pathLabel(action.containerPath)}`;
+    case 'ContainerClear': return `${form}: Cleared ${pathLabel(action.containerPath)}`;
+    case 'FormAdd': return `Added form ${form}`;
+    case 'FormRemove': return `Removed form ${form}`;
+    default: return `${form}: ${action.type}`;
   }
 }
 
@@ -363,13 +417,13 @@ export class FormAddAction {
     ctx.rebuildNavTree();
     const fallback = this.priorInstanceKey && ctx.appState.instanceKeys.some((k) => k.equals(this.priorInstanceKey))
       ? this.priorInstanceKey
-      : ctx.appState.instanceKeys[0];
+      : ctx.appState.instanceKeys[0] ?? null;
     // Switch away BEFORE purging: switchToForm's setActiveForm flushes the
     // OUTGOING (still-active) form's registered controls first — since that's
     // still this.instanceKey at this point, flushing before the purge would
     // silently recreate the very FormState we're about to delete. Purging
     // last (once this.instanceKey is no longer active) avoids that entirely.
-    if (fallback) ctx.switchToForm(fallback);
+    ctx.switchToForm(fallback);
     ctx.appState.formEngine.purgeFormState(this.instanceKey);
   }
   redo(ctx) {
@@ -394,7 +448,10 @@ export class FormRemoveAction {
     ctx.appState.instanceKeys = ctx.appState.instanceKeys.filter((k) => !k.equals(this.instanceKey));
     ctx.rebuildNavTree();
     // Same ordering fix as FormAddAction.undo above: switch away first, purge after.
-    if (this.wasActive && this.postRemovalActiveKey) ctx.switchToForm(this.postRemovalActiveKey);
+    // The form may be on screen now even if it wasn't when first removed.
+    if (this.wasActive || ctx.appState.currentInstanceKey?.equals(this.instanceKey)) {
+      ctx.switchToForm(ctx.appState.instanceKeys.find((k) => k.equals(this.postRemovalActiveKey)) ?? ctx.appState.instanceKeys[0] ?? null);
+    }
     ctx.appState.formEngine.purgeFormState(this.instanceKey);
   }
 }

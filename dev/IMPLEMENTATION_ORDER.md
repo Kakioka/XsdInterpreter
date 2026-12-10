@@ -661,13 +661,40 @@ Validate focusing the panel and Escape returning focus, Add/Remove focus, no con
 
 ---
 
+## Phase 13 — Undo history and the web-native revisit — **DONE**
+
+- ~~**B A.4**~~ remainder — History… (`undo.js` `showHistory`; `undoService.js` `history`, `goTo`,
+  `describeAction`), in `chooseRootDialog.js`'s existing list box.
+- ~~**B revisit note**~~ — backlog section E: Back/Forward between forms (`js/ui/formHistory.js`)
+  and service-worker revalidation done; progressive rendering measured and not needed; React no.
+
+**Bugs found on the way, fixed:**
+
+- Leaving a form by keyboard (F8) in the middle of typing recorded that edit against the form
+  arrived at, so undo couldn't restore it and the wrong form was marked unsaved. `switchToForm`
+  now blurs first.
+- Redoing the removal of a form that had since been opened, or undoing the adding of the only
+  form, left the deleted form on screen, and the next switch saved its state back.
+- Two stale expectations in `dev/phase6-check.html` (Phase 7's count keys, Phase 11's Copy Link).
+
+**Decisions taken** (by me, not yet reviewed by the user):
+
+- **A history jump is a loop of single undos**, re-rendering each step. Rendering is what re-derives
+  some state (X-enum choices, §20), so skipping it could leave a form different from what Ctrl+Z
+  gives.
+- **Back/Forward doesn't change the URL** — see E.1.
+
+**Verified** in headless Edge over the DevTools protocol (a scratch script, not committed): nine
+mixed steps over four forms, with every jump compared to the state recorded at that point;
+Back/Forward, mid-edit included; a deep link still applied after load; the stale-module case before
+and after the fix; harnesses 1–8 all passing. **Not verified:** Firefox/Safari.
+
+---
+
 ## Standing reminder
 
 **B A.6** needs no scheduled work — it's already correct; it's listed in the backlog purely as a
 "don't regress this" flag (validation panel disambiguates repeatable-form instances by
 `instanceKey` already).
 
-Re-run the **Revisit note** at the end of `dev/IMPROVEMENT_BACKLOG.md` once Phase 10 closes out:
-at that point most of Tiers 1–3 are done and it's the right moment for a from-scratch look at
-web-native capabilities, including whether Phase 7's structural refactor changes the
-React-vs-vanilla calculus for the UI layer.
+The backlog's **Revisit note** was carried out in Phase 13.

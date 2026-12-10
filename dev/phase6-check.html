@@ -300,7 +300,7 @@
         }));
         const zeroInstances = generateValues(repeatForm, { instanceCounts: {} });
         check('Zero existing instances → nothing filled (the filler never CREATES an instance)', Object.keys(zeroInstances.values).length === 0);
-        const twoInstances = generateValues(repeatForm, { instanceCounts: { itemsentry: 2 } });
+        const twoInstances = generateValues(repeatForm, { instanceCounts: { 'repform.items.itemsentry': 2 } });
         check('Two existing instances → both get filled at their own [i] paths', twoInstances.values['repform.items.itemsentry[0].itemname'] === 'TESTNAME' && twoInstances.values['repform.items.itemsentry[1].itemname'] === 'TESTNAME');
       }
 
@@ -427,7 +427,7 @@
         addressFieldset.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }));
         const menu = document.getElementById('context-menu');
         check('Right-clicking the fieldset opens the context menu', !menu.classList.contains('hidden'));
-        check('Menu offers exactly the 3 documented actions', menu.querySelectorAll('button').length === 3);
+        check('Menu offers exactly the 4 documented actions (3 + Copy Link)', menu.querySelectorAll('button').length === 4);
         const menuRect = menu.getBoundingClientRect();
         check('Menu stays within the viewport', menuRect.right <= window.innerWidth && menuRect.bottom <= window.innerHeight);
 

@@ -18,7 +18,7 @@
 import * as controlFactory from './controlFactory.js';
 import * as coloring from './coloring.js';
 import { validateField } from './validation.js';
-import { hasPathPrefix, instancePath } from '../core/parser.js';
+import { hasPathPrefix, instancePath, optionLabel } from '../core/parser.js';
 import { FieldValueChangeAction, RadioBranchSwapAction, RepeatingInstanceAddAction, RepeatingInstanceRemoveAction } from '../core/undoService.js';
 import { fieldSizeCategory, fieldSizeLookup } from '../core/facets.js';
 import { formatGuidance } from '../core/patternDescriber.js';
@@ -344,14 +344,7 @@ function buildRadioGroup(element, formEngine, depth, undoService) {
   wrapper.appendChild(header);
 
   const branches = element.children.map((option) => {
-    // A branch that's just one bare field (e.g. `<xsd:element name="..."
-    // type="CheckboxType"/>` directly inside the xsd:choice, no sibling
-    // fields of its own) reads far better labeled with THAT field's own
-    // label than with the synthetic "...Option1" wrapper name humanizeLabel
-    // would otherwise produce (createSchemaElement's default for the
-    // generated option in parser.js's _parseChoiceGroup).
-    const isBareFieldOption = option.children.length === 1;
-    const soleChild = isBareFieldOption ? option.children[0] : null;
+    const soleChild = option.children.length === 1 ? option.children[0] : null;
     // The X/blank-enum checkbox idiom (parser.js's isXEnumCheckboxType) has
     // no valid "unchecked but still present" state — its enumeration only
     // ever allows the literal "X" — so when it's a choice branch's ENTIRE
@@ -363,17 +356,16 @@ function buildRadioGroup(element, formEngine, depth, undoService) {
     // below sets the field directly.
     const isXEnumCheckboxOption = !!soleChild && soleChild.kind === 'Checkbox' && soleChild.xsdDataType !== 'xs:boolean';
 
-    const optionLabel = document.createElement('label');
-    optionLabel.classList.add('radio-option-label');
+    const labelEl = document.createElement('label');
+    labelEl.classList.add('radio-option-label');
 
     const radioInput = document.createElement('input');
     radioInput.type = 'radio';
     radioInput.name = element.elementPath; // shared name → mutually exclusive; arbitrary strings are valid here
     radioInput.dataset.optionPath = option.elementPath;
 
-    const displayLabel = isBareFieldOption ? soleChild.resolvedLabel || option.resolvedLabel : option.resolvedLabel || option.elementName;
-    optionLabel.append(radioInput, document.createTextNode(` ${displayLabel}`));
-    wrapper.appendChild(optionLabel);
+    labelEl.append(radioInput, document.createTextNode(` ${optionLabel(option)}`));
+    wrapper.appendChild(labelEl);
 
     const contentDiv = document.createElement('div');
     contentDiv.classList.add('branch-content');
